@@ -95,3 +95,10 @@ Versions were verified with `npm view` (version, peer ranges, engines) on 2026-1
 | prettier                                                               | 3.10.3                                   | Formatting                                                          |
 | pino-pretty                                                            | 13.2.0                                   | Readable dev logs (development only)                                |
 | @types/*                                                               | —                                        | Type definitions                                                    |
+
+### Overrides and install-script approvals
+
+| Item               | Value                                                      | Reason                                                                                                                                                                                                                                                                          |
+| ------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `overrides.effect` | `3.22.6`                                                   | `@prisma/config@7.10.1` pins `effect@3.20.0`, which is affected by GHSA-7589-6fvf-x4pw (ReDoS, ≤3.22.0). Same-major patched release. Verified: validate, generate, migrate diff and the production guard all still work. **Remove when Prisma ships a fixed `@prisma/config`.** |
+| `allowScripts`     | `argon2`, `prisma`, `@prisma/engines`, `esbuild` (by name) | npm 11 blocks dependency install scripts by default. These need them for native/engine binaries. Approvals are by name so version bumps keep working. `fsevents` is denied (macOS-only, prebuilt).                                                                              |

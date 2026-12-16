@@ -71,5 +71,8 @@
     "db:studio": "prisma studio",
     "db:test:reset": "node --import tsx scripts/db-test-reset.ts",
     "postinstall": "prisma generate"
+  },
+  "overrides": {
+    "effect": "3.22.6"
   }
 }
