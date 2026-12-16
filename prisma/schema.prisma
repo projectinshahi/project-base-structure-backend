@@ -1,0 +1,242 @@
+// Prisma schema — see docs/DATABASE.md for conventions.
+//
+// Conventions
+// - UUID v7 primary keys (time-ordered → index friendly), stored as native `uuid`.
+// - Models are PascalCase/camelCase in code, snake_case in the database (@@map / @map).
+// - Every foreign key and every column used for filtering/sorting is indexed.
+// - Secrets (refresh/reset/verification tokens) are stored only as SHA-256 hashes.
+// - Core tables: users … files. Sample module tables are marked "SAMPLE MODULE".
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Identity & access ─────────────────────────────
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model User {
+  id                String     @id @default(uuid(7)) @db.Uuid
+  /// Always stored lower-cased and trimmed (normalized in the application layer).
+  email             String     @unique
+  passwordHash      String     @map("password_hash")
+  name              String
+  status            UserStatus @default(ACTIVE)
+  avatarFileId      String?    @unique @map("avatar_file_id") @db.Uuid
+  emailVerifiedAt   DateTime?  @map("email_verified_at")
+  lastLoginAt       DateTime?  @map("last_login_at")
+  passwordChangedAt DateTime?  @map("password_changed_at")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  avatar             File?               @relation("UserAvatar", fields: [avatarFileId], references: [id], onDelete: SetNull)
+  roles              UserRole[]
+  refreshTokens      RefreshToken[]
+  verificationTokens VerificationToken[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  files              File[]              @relation("FileOwner")
+  categoriesCreated  Category[]          @relation("CategoryCreatedBy")
+  categoriesUpdated  Category[]          @relation("CategoryUpdatedBy")
+
+  @@index([status, createdAt])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  /// Machine name, e.g. "admin". Unique.
+  name        String   @unique
+  description String?
+  /// System roles are created by the seed and cannot be deleted through the API.
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  /// "resource:action", e.g. "categories:create". Source of truth is code; synced by the seed.
+  key         String   @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId     String   @map("user_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+// ───────────────────────────── Sessions & tokens ─────────────────────────────
+
+/// One row per issued refresh token. `familyId` groups the rotation chain of one login session.
+model RefreshToken {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  familyId      String    @map("family_id") @db.Uuid
+  tokenHash     String    @unique @map("token_hash")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  revokedReason String?   @map("revoked_reason")
+  replacedById  String?   @map("replaced_by_id") @db.Uuid
+  ip            String?
+  userAgent     String?   @map("user_agent")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+enum VerificationTokenType {
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
+/// Single-use tokens for password reset and email verification.
+model VerificationToken {
+  id        String                @id @default(uuid(7)) @db.Uuid
+  userId    String                @map("user_id") @db.Uuid
+  type      VerificationTokenType
+  tokenHash String                @unique @map("token_hash")
+  expiresAt DateTime              @map("expires_at")
+  usedAt    DateTime?             @map("used_at")
+  createdAt DateTime              @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([expiresAt])
+  @@map("verification_tokens")
+}
+
+// ───────────────────────────── Shared services ─────────────────────────────
+
+/// Append-only activity & audit trail. Never store secrets in `metadata`.
+model AuditLog {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  /// Null when the action was performed by the system (jobs, seed).
+  actorId    String?  @map("actor_id") @db.Uuid
+  /// Dotted verb, e.g. "auth.login", "category.updated".
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  metadata   Json?
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  requestId  String?  @map("request_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  /// Application-defined type, e.g. "account.password_changed".
+  type      String
+  title     String
+  body      String?
+  data      Json?
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+/// Metadata for uploaded files. Bytes live in the configured storage driver (local | s3 | cloudinary).
+model File {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  ownerId      String?  @map("owner_id") @db.Uuid
+  /// Storage driver that holds the bytes, e.g. "local", "s3", "cloudinary".
+  driver       String
+  /// Driver-specific object key / public id. Unique per driver.
+  key          String
+  originalName String   @map("original_name")
+  mimeType     String   @map("mime_type")
+  size         Int
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  owner        User? @relation("FileOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  avatarOfUser User? @relation("UserAvatar")
+
+  @@unique([driver, key])
+  @@index([ownerId, createdAt])
+  @@map("files")
+}
+
+// ───────────────────────── SAMPLE MODULE: categories ─────────────────────────
+// Remove this block (plus src/modules/categories) to drop the sample module.
+// See docs/NEW_PROJECT.md → "Removing the sample module".
+
+model Category {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  name        String
+  /// URL-safe identifier derived from the name; unique.
+  slug        String   @unique
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String?  @map("created_by_id") @db.Uuid
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  createdBy User? @relation("CategoryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User? @relation("CategoryUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([isActive, createdAt])
+  @@index([name])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("categories")
+}
