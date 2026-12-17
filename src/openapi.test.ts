@@ -62,6 +62,20 @@ describe('OpenAPI document', () => {
       '403',
     ]);
     expect(op('post', '/api/v1/auth/refresh')?.security).toEqual([{ refreshCookie: [] }]);
+    // Documented responses match the handlers: refresh can be 401, logout never is.
+    expect(Object.keys(op('post', '/api/v1/auth/refresh')?.responses ?? {})).toEqual([
+      '200',
+      '400',
+      '401',
+      '403',
+      '415',
+    ]);
+    expect(Object.keys(op('post', '/api/v1/auth/logout')?.responses ?? {})).toEqual([
+      '204',
+      '400',
+      '403',
+      '415',
+    ]);
     expect(op('post', '/api/v1/auth/login')?.security).toEqual([]);
     expect(Object.keys(op('post', '/api/v1/auth/login')?.responses ?? {})).toContain('429');
     expect(op('get', '/api/v1/users/{id}')?.parameters).toEqual([

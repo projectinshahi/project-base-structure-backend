@@ -1,4 +1,7 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { text } from 'node:stream/consumers';
@@ -8,7 +11,16 @@ import { cloudinarySignature, createCloudinaryDriver } from './cloudinary.js';
 import { createLocalDriver } from './local.js';
 import { createS3Driver } from './s3.js';
 
-// No network: remote drivers get an isolated fake `fetch` that records requests.
+// No network: remote drivers get an isolated fake `fetch` (or a loopback server) instead.
+const tmp = await mkdtemp(path.join(tmpdir(), 'storage-src-'));
+afterAll(() => rm(tmp, { recursive: true, force: true }));
+/** Drivers read uploads from disk (multer's temporary files). */
+async function source(content: string | Buffer, name = Math.random().toString(36).slice(2)) {
+  const file = path.join(tmp, name);
+  await writeFile(file, content);
+  return { path: file, size: (await stat(file)).size };
+}
+
 const fakeFetch = (status = 200, json: unknown = { result: 'ok' }) =>
   vi.fn<typeof fetch>(() => Promise.resolve(new Response(JSON.stringify(json), { status })));
 
@@ -18,8 +30,9 @@ describe('local driver', async () => {
   const driver = createLocalDriver(dir);
 
   it('stores, streams and deletes (idempotently)', async () => {
-    await driver.put('uploads/a.txt', Buffer.from('hello'), 'text/plain');
+    await driver.put('uploads/a.txt', await source('hello'), 'text/plain');
     expect(await readFile(path.join(dir, 'uploads/a.txt'), 'utf8')).toBe('hello');
+    expect((await stat(path.join(dir, 'uploads/a.txt'))).mode & 0o777).toBe(0o640);
     const content = await driver.download('uploads/a.txt', 'text/plain');
     expect('stream' in content && (await text(content.stream))).toBe('hello');
     await driver.delete('uploads/a.txt', 'text/plain');
@@ -30,12 +43,13 @@ describe('local driver', async () => {
   });
 
   it('never overwrites an existing object', async () => {
-    await driver.put('uploads/b.txt', Buffer.from('1'), 'text/plain');
-    await expect(driver.put('uploads/b.txt', Buffer.from('2'), 'text/plain')).rejects.toThrow();
+    await driver.put('uploads/b.txt', await source('1'), 'text/plain');
+    await expect(driver.put('uploads/b.txt', await source('2'), 'text/plain')).rejects.toThrow();
+    expect(await readFile(path.join(dir, 'uploads/b.txt'), 'utf8')).toBe('1');
   });
 
   it.each(['../escape.txt', '/etc/passwd', 'uploads/../../x'])('rejects key %s', async (key) => {
-    await expect(driver.put(key, Buffer.from('x'), 'text/plain')).rejects.toThrow(
+    await expect(driver.put(key, await source('x'), 'text/plain')).rejects.toThrow(
       /Invalid storage key/,
     );
   });
@@ -54,7 +68,7 @@ describe('S3 driver', () => {
   it('signs PUT and DELETE requests (virtual-hosted URLs)', async () => {
     const fetchImpl = fakeFetch();
     const driver = createS3Driver(options, fetchImpl);
-    await driver.put('uploads/a b.png', Buffer.from('x'), 'image/png');
+    await driver.put('uploads/a b.png', await source('x'), 'image/png');
     const req = fetchImpl.mock.calls[0]?.[0] as Request;
     expect(req.method).toBe('PUT');
     expect(req.url).toBe('https://bucket.s3.eu-central-1.amazonaws.com/uploads/a%20b.png');
@@ -77,8 +91,40 @@ describe('S3 driver', () => {
   it('treats a missing object on delete as success and reports other failures by status only', async () => {
     await createS3Driver(options, fakeFetch(404)).delete('k', 'image/png');
     await expect(
-      createS3Driver(options, fakeFetch(403)).put('k', Buffer.from('x'), 'image/png'),
+      createS3Driver(options, fakeFetch(403)).put('k', await source('x'), 'image/png'),
     ).rejects.toThrow('S3 PUT failed with status 403');
+  });
+
+  it('streams the upload from disk with an explicit Content-Length (real fetch, loopback)', async () => {
+    const received: { headers: Record<string, unknown>; body: Buffer }[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        received.push({ headers: req.headers, body: Buffer.concat(chunks) });
+        res.end();
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const { port } = server.address() as AddressInfo;
+      const driver = createS3Driver({
+        ...options,
+        endpoint: `http://127.0.0.1:${port.toString()}`,
+        forcePathStyle: true,
+      });
+      const content = Buffer.alloc(3 * 1024 * 1024, 7); // several stream chunks
+      await driver.put('uploads/big.pdf', await source(content), 'application/pdf');
+      const [req] = received;
+      expect(req?.body.equals(content)).toBe(true);
+      expect(req?.headers['content-length']).toBe(String(content.length));
+      expect(req?.headers['transfer-encoding']).toBeUndefined();
+      expect(req?.headers['x-amz-content-sha256']).toBe('UNSIGNED-PAYLOAD');
+      expect(req?.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 /);
+    } finally {
+      server.close();
+    }
   });
 
   it('downloads through a short-lived pre-signed URL', async () => {
@@ -112,7 +158,7 @@ describe('Cloudinary driver', () => {
 
   it('uploads images as signed "image" resources without the extension', async () => {
     const fetchImpl = fakeFetch();
-    await driver(fetchImpl).put('uploads/abc.png', Buffer.from('x'), 'image/png');
+    await driver(fetchImpl).put('uploads/abc.png', await source('x'), 'image/png');
     const [url, init] = fetchImpl.mock.calls[0] ?? [];
     expect(url).toBe('https://api.cloudinary.com/v1_1/demo/image/upload');
     const form = init?.body as FormData;
@@ -126,6 +172,9 @@ describe('Cloudinary driver', () => {
     };
     expect(form.get('signature')).toBe(cloudinarySignature(signed, 'secret'));
     expect(form.get('api_secret')).toBeNull(); // the secret is never sent
+    const file = form.get('file') as Blob;
+    expect(file.type).toBe('image/png');
+    expect(await file.text()).toBe('x');
   });
 
   it('stores other types as "raw" and maps destroy results', async () => {
@@ -135,6 +184,11 @@ describe('Cloudinary driver', () => {
     await expect(
       driver(fakeFetch(200, { result: 'error' })).delete('k.pdf', 'application/pdf'),
     ).rejects.toThrow();
+  });
+
+  it('is marked as public delivery (only public files may be stored there)', () => {
+    expect(driver(fakeFetch()).publicDelivery).toBe(true);
+    expect(createLocalDriver(tmp).publicDelivery).toBe(false);
   });
 
   it('downloads via the delivery URL', async () => {

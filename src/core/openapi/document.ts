@@ -171,7 +171,8 @@ function operation(collector: SchemaCollector, route: RouteDoc, tagsSeen: Set<st
   }
   const errors = new Set(route.errors ?? []);
   if (route.body || route.query || route.params || route.multipart) errors.add(400);
-  if (route.auth === 'bearer' || route.auth === 'cookie') errors.add(401);
+  // Cookie routes list 401 explicitly: refresh fails without a session, logout never does.
+  if (route.auth === 'bearer') errors.add(401);
   if (route.permissions?.length || route.auth === 'cookie') errors.add(403);
   if (route.rateLimited) errors.add(429);
   for (const status of [...errors].sort()) {

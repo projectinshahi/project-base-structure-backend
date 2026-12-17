@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { config } from '../../config/index.js';
 import { queueMail } from '../../infrastructure/mail/mail.service.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { issueVerificationToken } from '../auth/auth.repository.js';
@@ -207,6 +208,40 @@ describe('update and password reset', () => {
       email: 'new@example.com',
       emailVerifiedAt: null,
     });
+  });
+
+  it('an email change verifies the new address and tells the old one (verification on)', async () => {
+    vi.mocked(repo.updateUser).mockResolvedValue(row({ email: 'new@example.com' }));
+    await users.updateUser('target-1', { email: 'new@example.com' }, admin, ctx);
+    expect(vi.mocked(issueVerificationToken).mock.calls[0]?.[0]).toMatchObject({
+      userId: 'target-1',
+      type: 'EMAIL_VERIFICATION',
+    });
+    const mails = vi.mocked(queueMail).mock.calls.map(([m]) => m);
+    expect(mails.map((m) => [m.to, m.subject])).toEqual([
+      ['bob@example.com', expect.stringMatching(/^Your account email was changed/)],
+      ['new@example.com', expect.stringMatching(/verify/i)],
+    ]);
+    expect(mails[0]?.text).not.toContain('new@example.com'); // the new address is not revealed
+    expect(mails[1]?.sensitive).toBe(true); // carries a token: never queued durably
+  });
+
+  it('with AUTH_EMAIL_VERIFICATION=off only the old address is told; same email = no mail', async () => {
+    const auth = config.auth as { emailVerification: string };
+    const mode = auth.emailVerification;
+    auth.emailVerification = 'off';
+    try {
+      vi.mocked(repo.updateUser).mockResolvedValue(row({ email: 'new@example.com' }));
+      await users.updateUser('target-1', { email: 'new@example.com' }, admin, ctx);
+      expect(issueVerificationToken).not.toHaveBeenCalled();
+      expect(vi.mocked(queueMail).mock.calls.map(([m]) => m.to)).toEqual(['bob@example.com']);
+    } finally {
+      auth.emailVerification = mode;
+    }
+    vi.mocked(queueMail).mockClear();
+    vi.mocked(repo.updateUser).mockResolvedValue(row());
+    await users.updateUser('target-1', { email: 'bob@example.com', name: 'Robert' }, admin, ctx);
+    expect(queueMail).not.toHaveBeenCalled();
   });
 
   it('admin password reset emails a link and never returns the token', async () => {

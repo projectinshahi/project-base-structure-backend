@@ -11,7 +11,13 @@ import {
   sanitizeFilename,
   type UploadType,
 } from '../../infrastructure/storage/file-type.js';
-import { type StorageDriver, storage } from '../../infrastructure/storage/storage.js';
+import {
+  configuredDrivers,
+  type StorageDriver,
+  storageDriver,
+  StorageNotConfiguredError,
+  uploadDriver,
+} from '../../infrastructure/storage/storage.js';
 import { recordAudit, type RequestContext } from '../audit/audit.service.js';
 import { type AuthContext, fileContentUrl } from '../auth/auth.types.js';
 import { FILE_PERMISSIONS } from './files.permissions.js';
@@ -32,8 +38,10 @@ import type { FileRow } from './files.repository.js';
  */
 
 export type Actor = Pick<AuthContext, 'userId' | 'permissions'>;
+/** An upload as multer leaves it: a temporary file on disk (never held in memory). */
 export interface Upload {
-  buffer: Buffer;
+  path: string;
+  size: number;
   originalname: string;
   mimetype: string;
 }
@@ -55,11 +63,11 @@ export const avatarRules = (): UploadRules => ({
 // ───────────────────────────── rules (pure) ─────────────────────────────
 
 /** Validates size and the REAL content type. Returns the verified type and a safe display name. */
-export function validateUpload(file: Upload, rules: UploadRules) {
-  if (file.buffer.length > rules.maxFileSize) {
+export async function validateUpload(file: Upload, rules: UploadRules) {
+  if (file.size > rules.maxFileSize) {
     throw new AppError(413, ErrorCode.PAYLOAD_TOO_LARGE, 'File is too large');
   }
-  const type = detectFileType(file.buffer, file.mimetype);
+  const type = await detectFileType(file.path, file.mimetype);
   if (!type || !rules.allowedTypes.includes(type)) {
     throw new AppError(
       415,
@@ -100,13 +108,17 @@ export function toFileDto(f: FileRow) {
 
 // ───────────────────────────── storage helpers ─────────────────────────────
 
-/** The configured driver, or 503 when the file was stored by a different (unconfigured) one. */
+/**
+ * The driver that stored this file — not necessarily today's default, so changing
+ * STORAGE_DRIVER never strands existing files. 503 when that driver is no longer configured.
+ */
 async function driverFor(file: Pick<FileRow, 'driver'>): Promise<StorageDriver> {
-  const driver = await storage();
-  if (driver.name !== file.driver) {
-    throw AppError.serviceUnavailable(`Storage driver "${file.driver}" is not configured`);
+  try {
+    return await storageDriver(file.driver);
+  } catch (err) {
+    if (err instanceof StorageNotConfiguredError) throw AppError.serviceUnavailable(err.message);
+    throw err;
   }
-  return driver;
 }
 
 const newKey = (type: UploadType) => `uploads/${randomUUID()}.${EXTENSIONS[type]}`;
@@ -135,10 +147,11 @@ export interface StoreOptions {
 
 /** Validates and stores one file. If the metadata write fails, the stored bytes are removed. */
 export async function storeFile(file: Upload, options: StoreOptions, db?: DbClient) {
-  const { type, originalName } = validateUpload(file, options.rules ?? defaultRules());
-  const driver = await storage();
+  const isPublic = options.isPublic ?? false;
+  const { type, originalName } = await validateUpload(file, options.rules ?? defaultRules());
+  const driver = await uploadDriver(isPublic);
   const key = newKey(type);
-  await driver.put(key, file.buffer, type);
+  await driver.put(key, file, type);
   try {
     return await repo.createFile(
       {
@@ -147,8 +160,8 @@ export async function storeFile(file: Upload, options: StoreOptions, db?: DbClie
         key,
         originalName,
         mimeType: type,
-        size: file.buffer.length,
-        isPublic: options.isPublic ?? false,
+        size: file.size,
+        isPublic,
         attachedAt: options.attached ? new Date() : null,
       },
       db,
@@ -164,7 +177,7 @@ export async function storeFile(file: Upload, options: StoreOptions, db?: DbClie
 /** Uploads several files all-or-nothing: everything is validated before anything is stored. */
 export async function uploadFiles(files: Upload[], actor: Actor, ctx: RequestContext) {
   const rules = defaultRules();
-  files.forEach((f) => validateUpload(f, rules));
+  for (const f of files) await validateUpload(f, rules);
   const stored: FileRow[] = [];
   try {
     for (const f of files) stored.push(await storeFile(f, { ownerId: actor.userId, rules }));
@@ -235,25 +248,27 @@ export async function listFiles(query: ListFilesQuery, actor: Actor) {
 
 /**
  * Replaces the bytes but keeps the id, so every reference stays valid. Public files (avatars)
- * keep the image-only rules. The old object is deleted; if that fails it is queued for cleanup.
+ * keep the image-only rules. The new bytes go to the current upload driver (so replacing also
+ * migrates a file off a previous provider). The old object is deleted by the driver that stored
+ * it; if that fails it is queued for cleanup.
  */
 export async function replaceFile(id: string, upload: Upload, actor: Actor, ctx: RequestContext) {
   const file = await getModifiable(id, actor);
-  const driver = await driverFor(file);
-  const { type, originalName } = validateUpload(
+  const { type, originalName } = await validateUpload(
     upload,
     file.isPublic ? avatarRules() : defaultRules(),
   );
+  const driver = await uploadDriver(file.isPublic);
   const key = newKey(type);
-  await driver.put(key, upload.buffer, type);
+  await driver.put(key, upload, type);
   const updated = await repo
-    .updateFile(id, { key, mimeType: type, size: upload.buffer.length, originalName })
+    .updateFile(id, { driver: driver.name, key, mimeType: type, size: upload.size, originalName })
     .catch(async (err: unknown) => {
       await driver.delete(key, type).catch(() => undefined);
       throw err;
     });
   try {
-    await driver.delete(file.key, file.mimeType);
+    await (await driverFor(file)).delete(file.key, file.mimeType);
   } catch (err) {
     logger.warn({ err, fileId: id }, 'Old file version not deleted; queued for cleanup');
     await repo.createFile({ ...tombstone(file), deletedAt: new Date() });
@@ -263,7 +278,7 @@ export async function replaceFile(id: string, upload: Upload, actor: Actor, ctx:
     actorId: actor.userId,
     entityType: 'file',
     entityId: id,
-    metadata: { name: originalName, mimeType: type, size: upload.buffer.length },
+    metadata: { name: originalName, mimeType: type, size: upload.size },
     context: ctx,
   });
   return toFileDto(updated);
@@ -309,14 +324,17 @@ export async function attachFile(id: string, ownerId: string, db?: DbClient) {
 /** Marks a file as no longer used; the cleanup job removes it. */
 export const detachFile = repo.detach;
 
-/** Cleanup job: expire pending uploads, then (re)try deleting marked files in batches. */
+/**
+ * Cleanup job: expire pending uploads, then (re)try deleting marked files in batches — on every
+ * configured driver, so files left on a previous provider are cleaned up too. Files on a driver
+ * that is no longer configured wait until it is configured again.
+ */
 export async function cleanupFiles(now = new Date()) {
   const orphaned = await repo.markOrphans(
     new Date(now.getTime() - config.uploads.orphanTtlMs),
     now,
   );
-  const driver = await storage();
-  const pending = await repo.findPendingDeletion(driver.name, 200);
+  const pending = await repo.findPendingDeletion(configuredDrivers(), 200);
   let purged = 0;
   for (const file of pending) if (await purge(file)) purged++;
   return { orphaned, purged, failed: pending.length - purged };

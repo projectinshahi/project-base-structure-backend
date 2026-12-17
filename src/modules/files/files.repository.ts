@@ -68,9 +68,9 @@ export async function markOrphans(cutoff: Date, now: Date) {
   return count;
 }
 
-export function findPendingDeletion(driver: string, take: number) {
+export function findPendingDeletion(drivers: string[], take: number) {
   return prisma.file.findMany({
-    where: { driver, deletedAt: { not: null } },
+    where: { driver: { in: drivers }, deletedAt: { not: null } },
     select: fileSelect,
     orderBy: { deletedAt: 'asc' },
     take,

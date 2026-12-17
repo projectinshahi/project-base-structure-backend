@@ -113,9 +113,26 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...base, STORAGE_DRIVER: 's3', S3_BUCKET: 'b' })).toThrow(
       /S3_SECRET_ACCESS_KEY: required/,
     );
-    expect(() => parseEnv({ ...base, STORAGE_DRIVER: 'cloudinary' })).toThrow(
+    expect(() => parseEnv({ ...base, STORAGE_PUBLIC_DRIVER: 'cloudinary' })).toThrow(
       /CLOUDINARY_API_SECRET: required/,
     );
+    expect(() => parseEnv({ ...base, STORAGE_PUBLIC_DRIVER: 's3' })).toThrow(/S3_BUCKET: required/);
+  });
+
+  it('keeps private files off publicly delivered storage', () => {
+    // Cloudinary delivery URLs are public, so it can only hold public files (avatars).
+    expect(() => parseEnv({ ...base, STORAGE_DRIVER: 'cloudinary' })).toThrow(
+      /STORAGE_DRIVER: must be local or s3/,
+    );
+    const env = parseEnv({
+      ...base,
+      STORAGE_PUBLIC_DRIVER: 'cloudinary',
+      CLOUDINARY_CLOUD_NAME: 'demo',
+      CLOUDINARY_API_KEY: 'key',
+      CLOUDINARY_API_SECRET: 'secret',
+    });
+    expect(env).toMatchObject({ STORAGE_DRIVER: 'local', STORAGE_PUBLIC_DRIVER: 'cloudinary' });
+    expect(parseEnv({ ...base, STORAGE_PUBLIC_DRIVER: '' }).STORAGE_PUBLIC_DRIVER).toBeUndefined();
     expect(() => parseEnv({ ...base, SMTP_PORT: '0' })).toThrow(/SMTP_PORT/);
     expect(() => parseEnv({ ...base, UPLOAD_ALLOWED_TYPES: 'image/svg+xml' })).toThrow(
       /UPLOAD_ALLOWED_TYPES/,

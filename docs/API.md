@@ -66,7 +66,7 @@ Permission column: `—` = any signed-in user; `public` = no token.
 | GET    | `/`                   | `users:read`           | list; `q`, `status`, `role`, `verified`, date range; sort by `name`, `email`, `createdAt`, `lastLoginAt` |
 | POST   | `/`                   | `users:create`         | create; invitation email when no password; `roleIds` also needs `users:assign-roles`                     |
 | GET    | `/:id`                | `users:read`           | details                                                                                                  |
-| PATCH  | `/:id`                | `users:update`         | name/email (a new email becomes unverified)                                                              |
+| PATCH  | `/:id`                | `users:update`         | name/email (see _Email changes_ below)                                                                   |
 | PATCH  | `/:id/status`         | `users:update-status`  | activate/deactivate (deactivation ends every session)                                                    |
 | PUT    | `/:id/roles`          | `users:assign-roles`   | replace roles (escalation guard)                                                                         |
 | POST   | `/:id/password-reset` | `users:reset-password` | email the user a reset link                                                                              |
@@ -82,15 +82,37 @@ Protection rules on every administrative user action:
 4. roles you grant may only contain permissions you hold;
 5. the last **active** administrator can't be deactivated or lose the `admin` role — enforced in a transaction that locks the admin role row, so two concurrent requests can't both succeed.
 
+**Email changes.** When an administrator changes a user's email:
+
+- the address becomes unverified;
+- every link already emailed to the old address (verification, password reset, invitation) stops working;
+- the old address is told that the email changed, without showing the new one;
+- the new address gets a verification link, unless `AUTH_EMAIL_VERIFICATION=off`.
+
+An invited user whose address was corrected needs a new invitation: `POST /:id/password-reset`.
+
 ### Roles and permissions (`/api/v1`)
 
-| Method | Path           | Permission   | Purpose                                |
-| ------ | -------------- | ------------ | -------------------------------------- |
-| GET    | `/roles`       | `roles:read` | roles with permissions and user counts |
-| GET    | `/roles/:id`   | `roles:read` | one role                               |
-| GET    | `/permissions` | `roles:read` | every permission                       |
+| Method | Path                     | Permission     | Purpose                                                    |
+| ------ | ------------------------ | -------------- | ---------------------------------------------------------- |
+| GET    | `/roles`                 | `roles:read`   | roles with permissions and user counts                     |
+| POST   | `/roles`                 | `roles:create` | create a custom role `{ name, description?, permissions }` |
+| GET    | `/roles/:id`             | `roles:read`   | one role                                                   |
+| PATCH  | `/roles/:id`             | `roles:update` | rename / change description                                |
+| PUT    | `/roles/:id/permissions` | `roles:update` | replace the role's permissions                             |
+| DELETE | `/roles/:id`             | `roles:delete` | delete a role no user holds (`409` otherwise)              |
+| GET    | `/permissions`           | `roles:read`   | every permission                                           |
 
-Roles are assigned through `PUT /users/:id/roles`. Creating or editing roles is not part of the starter.
+Roles are assigned to users through `PUT /users/:id/roles`. Role names are slugs (`2–50` lowercase letters, digits, hyphens), unique (`409`). Unknown permission keys → `400`.
+
+Protection rules for role management (`src/modules/rbac/rbac.guards.ts`, `findRoleChangeViolations`):
+
+1. **System roles** (`admin`, `user`) are read-only through the API. They are maintained by `npm run db:seed`, and `admin` always holds every permission — so the last-administrator protection above can't be bypassed by emptying or deleting the admin role.
+2. Nobody edits or deletes a role they hold (no self-escalation or self-lockout).
+3. A role can only be edited or deleted by someone who holds every permission it currently grants.
+4. Only permissions you hold can be granted (no privilege escalation).
+
+Permission changes take effect on the holders' next request: permissions are loaded per request, not stored in the access token. Audit events: `role.created`, `role.updated`, `role.permissions_changed` (added/removed/affected users), `role.deleted`.
 
 ### Files (`/api/v1/files`)
 
@@ -120,9 +142,9 @@ Roles are assigned through `PUT /users/:id/roles`. Creating or editing roles is 
 
 ## Default permissions
 
-| Permission                                            | `admin` | `user` |
-| ----------------------------------------------------- | ------- | ------ |
-| `users:*`, `roles:read`, `files:manage`, `audit:read` | ✓       |        |
-| `files:upload`, `categories:read`                     | ✓       | ✓      |
+| Permission                                         | `admin` | `user` |
+| -------------------------------------------------- | ------- | ------ |
+| `users:*`, `roles:*`, `files:manage`, `audit:read` | ✓       |        |
+| `files:upload`, `categories:read`                  | ✓       | ✓      |
 
-`admin` always receives every permission. Defaults are applied by `npm run db:seed`.
+`admin` always receives every permission. Defaults are applied by `npm run db:seed` (re-run it after adding modules or permissions, e.g. the `roles:create/update/delete` keys added after Phase 4).

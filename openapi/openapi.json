@@ -641,7 +641,7 @@
     "/api/v1/auth/logout": {
       "post": {
         "summary": "Sign out this session",
-        "description": "**Cookie endpoint:** requires the `refresh_token` cookie, `Content-Type: application/json` and an allowlisted `Origin` (CSRF protection).",
+        "description": "Idempotent: always 204 and clears the cookie, also when the session is already gone or no cookie is sent.\n\n**Cookie endpoint:** requires the `refresh_token` cookie, `Content-Type: application/json` and an allowlisted `Origin` (CSRF protection).",
         "tags": [
           "Auth"
         ],
@@ -686,24 +686,6 @@
                         "message": "Enter a valid email address"
                       }
                     ]
-                  },
-                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid or expired credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "example": {
-                  "success": false,
-                  "error": {
-                    "code": "UNAUTHENTICATED",
-                    "message": "Missing, invalid or expired credentials"
                   },
                   "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
                 }
@@ -2943,6 +2925,168 @@
             }
           }
         }
+      },
+      "post": {
+        "summary": "Create a custom role",
+        "description": "Only permissions you hold can be granted. Duplicate names are rejected with 409.\n\n**Requires permission:** `roles:create`",
+        "tags": [
+          "Roles & permissions"
+        ],
+        "operationId": "postRoles",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-permissions": [
+          "roles:create"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,49}$"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "permissions": {
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "permissions"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The created role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Role"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed or invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Validation failed or invalid request",
+                    "details": [
+                      {
+                        "field": "email",
+                        "message": "Enter a valid email address"
+                      }
+                    ]
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Missing, invalid or expired credentials"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Authenticated but not allowed"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "CONFLICT",
+                    "message": "Conflict with existing data"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/roles/{id}": {
@@ -2973,6 +3117,472 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "The role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Role"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed or invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Validation failed or invalid request",
+                    "details": [
+                      {
+                        "field": "email",
+                        "message": "Enter a valid email address"
+                      }
+                    ]
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Missing, invalid or expired credentials"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Authenticated but not allowed"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "Resource not found"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Rename a custom role or change its description",
+        "description": "System roles are read-only. You cannot change a role you hold, or one that has permissions you do not have.\n\n**Requires permission:** `roles:update`",
+        "tags": [
+          "Roles & permissions"
+        ],
+        "operationId": "patchRolesById",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-permissions": [
+          "roles:update"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,49}$"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Role"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed or invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Validation failed or invalid request",
+                    "details": [
+                      {
+                        "field": "email",
+                        "message": "Enter a valid email address"
+                      }
+                    ]
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Missing, invalid or expired credentials"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Authenticated but not allowed"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "Resource not found"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "CONFLICT",
+                    "message": "Conflict with existing data"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a custom role",
+        "description": "Only roles no user holds can be deleted (409 otherwise). System roles cannot.\n\n**Requires permission:** `roles:delete`",
+        "tags": [
+          "Roles & permissions"
+        ],
+        "operationId": "deleteRolesById",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-permissions": [
+          "roles:delete"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "Validation failed or invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Validation failed or invalid request",
+                    "details": [
+                      {
+                        "field": "email",
+                        "message": "Enter a valid email address"
+                      }
+                    ]
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Missing, invalid or expired credentials"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Authenticated but not allowed"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "Resource not found"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "CONFLICT",
+                    "message": "Conflict with existing data"
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/roles/{id}/permissions": {
+      "put": {
+        "summary": "Replace a custom role's permissions",
+        "description": "Takes effect on the next request of every user holding the role. Only permissions you hold can be granted.\n\n**Requires permission:** `roles:update`",
+        "tags": [
+          "Roles & permissions"
+        ],
+        "operationId": "putRolesByIdPermissions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-permissions": [
+          "roles:update"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "permissions": {
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  }
+                },
+                "required": [
+                  "permissions"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The role",
@@ -5239,7 +5849,8 @@
             ]
           },
           "isSystem": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "System roles (admin, user) are read-only"
           },
           "userCount": {
             "type": "integer",

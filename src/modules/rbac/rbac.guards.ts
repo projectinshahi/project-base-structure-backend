@@ -66,3 +66,40 @@ export function assertCanManageUser(
   const [first] = findManageViolations(actor, target.permissions);
   if (first) throw AppError.forbidden(first);
 }
+
+export interface RoleChangeRequest {
+  actor: { permissions: ReadonlySet<string>; roles: readonly string[] };
+  /** The role being edited or deleted; undefined when creating one. */
+  role?: { name: string; isSystem: boolean; permissions: readonly string[] };
+  /** The permissions the role will grant after the change (create / permission assignment). */
+  grants?: readonly string[];
+}
+
+/**
+ * Rules for creating, editing and deleting roles (pure; unit tested):
+ *  1. System roles (admin, user) are read-only: they are maintained by the RBAC sync, and the
+ *     admin role must always hold every permission (last-administrator protection relies on it).
+ *  2. Nobody edits or deletes a role they hold (no self-escalation, no self-lockout).
+ *  3. A role can only be changed by someone who holds every permission it currently grants.
+ *  4. Only permissions the actor holds can be granted.
+ * The route must additionally require roles:create / roles:update / roles:delete.
+ */
+export function findRoleChangeViolations(req: RoleChangeRequest): string[] {
+  const { actor, role, grants = [] } = req;
+  const lacks = (keys: readonly string[]) => keys.some((k) => !actor.permissions.has(k));
+  const violations: string[] = [];
+  if (role?.isSystem) violations.push(`System role "${role.name}" cannot be changed`);
+  if (role && actor.roles.includes(role.name)) {
+    violations.push('You cannot change a role you hold');
+  }
+  if (role && lacks(role.permissions)) {
+    violations.push('You cannot change a role that has permissions you do not have');
+  }
+  if (lacks(grants)) violations.push('You cannot grant permissions you do not have');
+  return violations;
+}
+
+export function assertCanChangeRole(req: RoleChangeRequest): void {
+  const [first] = findRoleChangeViolations(req);
+  if (first) throw AppError.forbidden(first);
+}

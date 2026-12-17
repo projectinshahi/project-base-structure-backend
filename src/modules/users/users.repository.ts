@@ -92,8 +92,18 @@ export async function createUser(data: {
   });
 }
 
-export function updateUser(id: string, data: Prisma.UserUpdateInput) {
-  return prisma.user.update({ where: { id }, data, select: userSelect });
+/** Updates a user. An email change also voids every outstanding emailed link (verification,
+ * password reset, invitation): those were sent to the old address. */
+export async function updateUser(id: string, data: Prisma.UserUpdateInput): Promise<UserRow> {
+  if (data.email === undefined)
+    return prisma.user.update({ where: { id }, data, select: userSelect });
+  return withTransaction(async (tx) => {
+    await tx.verificationToken.updateMany({
+      where: { userId: id, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    return tx.user.update({ where: { id }, data, select: userSelect });
+  });
 }
 
 /**

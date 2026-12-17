@@ -108,7 +108,7 @@ route(authRouter, {
   auth: 'cookie',
   request: { body: emptyBodySchema },
   responses: tokenResponse,
-  errors: [415],
+  errors: [401, 415],
   handle: async (_input, req, res) => {
     const token = readRefreshCookie(req);
     if (!token) throw AppError.unauthenticated('No active session');
@@ -125,6 +125,8 @@ route(authRouter, {
   method: 'post',
   path: '/logout',
   summary: 'Sign out this session',
+  description:
+    'Idempotent: always 204 and clears the cookie, also when the session is already gone or no cookie is sent.',
   tags: TAGS,
   auth: 'cookie',
   request: { body: emptyBodySchema },

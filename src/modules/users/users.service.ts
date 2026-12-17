@@ -9,6 +9,7 @@ import { type MailMessage, queueMail } from '../../infrastructure/mail/mail.serv
 import * as emails from '../../infrastructure/mail/templates.js';
 import { recordAudit, type RequestContext } from '../audit/audit.service.js';
 import { issueVerificationToken } from '../auth/auth.repository.js';
+import { sendVerification } from '../auth/auth.service.js';
 import { type AuthContext, fileContentUrl, toPublicUser } from '../auth/auth.types.js';
 import { avatarRules, discardFile, storeFile, type Upload } from '../files/files.service.js';
 import { notify } from '../notifications/notifications.service.js';
@@ -166,6 +167,12 @@ export async function updateUser(
     // A new address is unverified until the user verifies it.
     ...(emailChanged ? { email: input.email, emailVerifiedAt: null } : {}),
   });
+  if (emailChanged) {
+    // The old address learns about the change; the new one gets a verification link unless
+    // AUTH_EMAIL_VERIFICATION=off. Links previously sent to the old address no longer work.
+    deliver(emails.emailChangedEmail({ name: before.name, email: before.email }));
+    if (config.auth.emailVerification !== 'off') await sendVerification(user);
+  }
   await recordAudit({
     action: 'user.updated',
     actorId: actor.userId,

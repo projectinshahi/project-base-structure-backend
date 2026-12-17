@@ -1,5 +1,5 @@
-import { createReadStream } from 'node:fs';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { constants, createReadStream } from 'node:fs';
+import { chmod, copyFile, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { type StorageDriver, StorageObjectNotFoundError } from '../storage.js';
 
@@ -16,10 +16,12 @@ export function createLocalDriver(dir: string): StorageDriver {
 
   return {
     name: 'local',
-    async put(key, body) {
+    publicDelivery: false,
+    async put(key, source) {
       const file = resolve(key);
       await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, body, { flag: 'wx', mode: 0o640 }); // never overwrite
+      await copyFile(source.path, file, constants.COPYFILE_EXCL); // never overwrite
+      await chmod(file, 0o640);
     },
     async delete(key) {
       await rm(resolve(key), { force: true });

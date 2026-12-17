@@ -135,7 +135,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md).
 - `npm test` runs DB-free unit tests:
   - config validation, error mapping, envelopes, health, the safety guard, setup merge logic and the module registry;
   - auth: token, session rotation and reuse, flows and flags, HTTP-level security, RBAC guards;
-  - services: list queries, content-type detection, storage drivers (temp directory; fake `fetch` for S3/Cloudinary — no network), jobs (retries/backoff), mail templates and log driver, audit sanitizer, users/files services, HTTP-level enforcement for every new endpoint, OpenAPI completeness and freshness.
+  - services: list queries, content-type detection, storage drivers and registry (temp directory; fake `fetch` or a loopback server for S3/Cloudinary — no external network), role management rules, jobs (retries/backoff), mail templates and log driver, audit sanitizer, users/files services, HTTP-level enforcement for every new endpoint, OpenAPI completeness and freshness.
 
   Only repositories, Prisma, mail transport, audit writer and provider HTTP calls are mocked, and only in isolated unit tests.
 

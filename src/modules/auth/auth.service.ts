@@ -57,7 +57,8 @@ async function issueAuthResult(
   };
 }
 
-async function sendVerification(user: { id: string; email: string; name: string }) {
+/** Issues a fresh verification link (older ones stop working) and emails it to `user.email`. */
+export async function sendVerification(user: { id: string; email: string; name: string }) {
   const token = generateOpaqueToken();
   await repo.issueVerificationToken({
     userId: user.id,

@@ -161,6 +161,109 @@ describe('user management (integration)', () => {
   });
 });
 
+describe('email change by an administrator (integration)', () => {
+  it('voids links sent to the old address, verifies the new one, tells the old one', async () => {
+    const user = await createUserWithRole('user');
+    await request(app).post('/api/v1/auth/forgot-password').send({ email: user.email }).expect(202);
+    const oldLink = vi
+      .mocked(queueMail)
+      .mock.calls.at(-1)?.[0]
+      .text.match(/token=([\w-]+)/)?.[1];
+    vi.mocked(queueMail).mockClear();
+
+    const address = email();
+    const res = await request(app)
+      .patch(`/api/v1/users/${user.id}`)
+      .set('Authorization', admin.auth)
+      .send({ email: address })
+      .expect(200);
+    expect(res.body.data.emailVerified).toBe(false);
+    const sent = vi.mocked(queueMail).mock.calls.map(([m]) => m.to);
+    expect(sent).toContain(user.email); // "your email was changed"
+    // AUTH_EMAIL_VERIFICATION=optional in .env.test: the new address gets a verification link.
+    expect(sent).toContain(address);
+    // The reset link mailed to the old address no longer works.
+    await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token: oldLink, password: 'another pass 42' })
+      .expect(400);
+  });
+});
+
+describe('custom roles (integration)', () => {
+  it('create → assign permissions → assign to a user → effective → delete only when unused', async () => {
+    const created = await request(app)
+      .post('/api/v1/roles')
+      .set('Authorization', admin.auth)
+      .send({ name: `auditor-${Date.now().toString()}`, permissions: ['audit:read'] })
+      .expect(201);
+    const role = created.body.data as { id: string; name: string; isSystem: boolean };
+    expect(role.isSystem).toBe(false);
+    await request(app)
+      .post('/api/v1/roles')
+      .set('Authorization', admin.auth)
+      .send({ name: role.name, permissions: [] })
+      .expect(409);
+
+    await request(app).get('/api/v1/audit-logs').set('Authorization', member.auth).expect(403);
+    await request(app)
+      .put(`/api/v1/users/${member.id}/roles`)
+      .set('Authorization', admin.auth)
+      .send({ roleIds: [roleId('user'), role.id] })
+      .expect(200);
+    await request(app).get('/api/v1/audit-logs').set('Authorization', member.auth).expect(200);
+
+    // Removing the permission applies on the holder's next request.
+    await request(app)
+      .put(`/api/v1/roles/${role.id}/permissions`)
+      .set('Authorization', admin.auth)
+      .send({ permissions: ['users:read'] })
+      .expect(200);
+    await request(app).get('/api/v1/audit-logs').set('Authorization', member.auth).expect(403);
+
+    await request(app)
+      .delete(`/api/v1/roles/${role.id}`)
+      .set('Authorization', admin.auth)
+      .expect(409);
+    await request(app)
+      .put(`/api/v1/users/${member.id}/roles`)
+      .set('Authorization', admin.auth)
+      .send({ roleIds: [roleId('user')] })
+      .expect(200);
+    await request(app)
+      .delete(`/api/v1/roles/${role.id}`)
+      .set('Authorization', admin.auth)
+      .expect(204);
+    const audit = await prisma.auditLog.findMany({
+      where: { entityId: role.id },
+      select: { action: true },
+    });
+    expect(audit.map((a) => a.action).sort()).toEqual([
+      'role.created',
+      'role.deleted',
+      'role.permissions_changed',
+    ]);
+  });
+
+  it('system roles are read-only, even for administrators (admin stays complete)', async () => {
+    for (const name of ['admin', 'user']) {
+      const id = roleId(name);
+      await request(app)
+        .put(`/api/v1/roles/${id}/permissions`)
+        .set('Authorization', admin.auth)
+        .send({ permissions: [] })
+        .expect(403);
+      await request(app).delete(`/api/v1/roles/${id}`).set('Authorization', admin.auth).expect(403);
+    }
+    const adminRole = await request(app)
+      .get(`/api/v1/roles/${roleId('admin')}`)
+      .set('Authorization', admin.auth)
+      .expect(200);
+    const all = await prisma.permission.count();
+    expect(adminRole.body.data.permissions).toHaveLength(all);
+  });
+});
+
 describe('files (integration)', () => {
   it('upload → list → download → replace → delete', async () => {
     const up = await request(app)

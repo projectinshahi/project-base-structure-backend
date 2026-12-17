@@ -218,6 +218,15 @@ describe('refresh / logout (cookie endpoints, CSRF-protected)', () => {
     expect(res.status).toBe(403);
   });
 
+  it('logout is idempotent: 204 without a cookie or with an unknown one (never 401)', async () => {
+    for (const cookie of [undefined, 'refresh_token=unknown']) {
+      let req = request(app).post('/api/v1/auth/logout').set('Origin', ORIGIN);
+      if (cookie) req = req.set('Cookie', cookie);
+      const res = await req.send({});
+      expect(res.status).toBe(204);
+    }
+  });
+
   it('falls back to an allowlisted Referer when Origin is absent; rejects foreign/invalid ones', async () => {
     vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(storedToken);
     const ok = await request(app)

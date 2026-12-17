@@ -87,6 +87,9 @@ interface AppModule {
 | 19  | Content-based upload validation                                | Magic bytes / UTF-8 check decide the type; client MIME type and extension are ignored; keys are generated.                                                                                                 |
 | 20  | Inline jobs by default, pg-boss optional                       | No infrastructure for small projects; durable queue in the existing PostgreSQL when needed. Mails with secret links never enter the queue.                                                                 |
 | 21  | Last-admin protection via row lock                             | `SELECT … FOR UPDATE` on the admin role serializes concurrent deactivations/role changes, so the last active admin can't be removed by a race.                                                             |
+| 22  | Private/public storage split, per-row driver                   | Cloudinary URLs bypass authorization, so it may hold only public files (`STORAGE_PUBLIC_DRIVER`). Each file row keeps the driver that stored it, so changing the default never strands files.              |
+| 23  | Uploads streamed via temp files                                | multer disk storage + streaming type detection and driver uploads: memory stays flat for large files; temp files are removed when the response ends.                                                       |
+| 24  | Custom roles; system roles read-only                           | Roles are data, managed through the API within escalation rules. `admin`/`user` stay seed-managed so `admin` always holds every permission and last-admin protection holds.                                |
 
 ## Dependencies (Phases 2–4)
 

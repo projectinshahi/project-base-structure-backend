@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { assertCanAssignRoles, findRoleAssignmentViolations } from './rbac.guards.js';
+import {
+  assertCanAssignRoles,
+  findRoleAssignmentViolations,
+  findRoleChangeViolations,
+} from './rbac.guards.js';
 
 const manager = {
   userId: 'manager',
@@ -71,5 +75,44 @@ describe('role assignment guard', () => {
       error = e;
     }
     expect(error).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+  });
+});
+
+describe('role change guard (create / edit / delete roles)', () => {
+  const actor = { permissions: manager.permissions, roles: ['manager'] };
+  const custom = { name: 'editor', isSystem: false, permissions: ['categories:read'] };
+
+  it('allows managing a custom role within the actor’s permissions', () => {
+    expect(findRoleChangeViolations({ actor, grants: ['categories:create'] })).toEqual([]);
+    expect(findRoleChangeViolations({ actor, role: custom, grants: ['users:read'] })).toEqual([]);
+    expect(findRoleChangeViolations({ actor, role: custom })).toEqual([]);
+  });
+
+  it('protects system roles, even from someone holding every permission', () => {
+    const all = { permissions: new Set(['users:read', 'roles:read']), roles: ['owner'] };
+    for (const name of ['admin', 'user']) {
+      expect(
+        findRoleChangeViolations({ actor: all, role: { name, isSystem: true, permissions: [] } }),
+      ).toContain(`System role "${name}" cannot be changed`);
+    }
+  });
+
+  it('blocks granting permissions the actor lacks (escalation)', () => {
+    expect(findRoleChangeViolations({ actor, grants: ['users:delete'] })).toEqual([
+      'You cannot grant permissions you do not have',
+    ]);
+  });
+
+  it('blocks editing a role that is more privileged than the actor', () => {
+    const powerful = { ...custom, permissions: ['users:delete'] };
+    expect(findRoleChangeViolations({ actor, role: powerful })).toEqual([
+      'You cannot change a role that has permissions you do not have',
+    ]);
+  });
+
+  it('blocks changing a role the actor holds (self-escalation / self-lockout)', () => {
+    expect(findRoleChangeViolations({ actor, role: { ...custom, name: 'manager' } })).toEqual([
+      'You cannot change a role you hold',
+    ]);
   });
 });

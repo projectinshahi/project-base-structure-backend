@@ -77,16 +77,39 @@ sendPaginated(res, items, paginationMeta(query.page, query.pageSize, total));
 
 `src/modules/files/files.service.ts` with drivers in `src/infrastructure/storage/`.
 
-| Driver       | Bytes stored                    | Download                                                             |
-| ------------ | ------------------------------- | -------------------------------------------------------------------- |
-| `local`      | `STORAGE_LOCAL_DIR` on disk     | streamed by the API after the authorization check                    |
-| `s3`         | private bucket (S3, R2, MinIO…) | `302` to a pre-signed URL valid for `S3_SIGNED_URL_TTL`              |
-| `cloudinary` | Cloudinary (signed REST API)    | `302` to the delivery URL — public but unguessable (see limitations) |
+| Driver       | Bytes stored                    | Download                                                | Holds                           |
+| ------------ | ------------------------------- | ------------------------------------------------------- | ------------------------------- |
+| `local`      | `STORAGE_LOCAL_DIR` on disk     | streamed by the API after the authorization check       | private and public files        |
+| `s3`         | private bucket (S3, R2, MinIO…) | `302` to a pre-signed URL valid for `S3_SIGNED_URL_TTL` | private and public files        |
+| `cloudinary` | Cloudinary (signed REST API)    | `302` to the public delivery URL (unguessable key)      | **public files only** (avatars) |
+
+**Which driver.** New private files go to `STORAGE_DRIVER` (`local` or `s3`). New public files (avatars) go to `STORAGE_PUBLIC_DRIVER`, which defaults to `STORAGE_DRIVER`. Cloudinary serves files from public URLs that skip the API's authorization checks, so:
+
+- the environment schema refuses `STORAGE_DRIVER=cloudinary`;
+- drivers declare `publicDelivery`, and the storage layer refuses to write a private file to such a driver, as a second line of defense.
+
+Keep S3 buckets private: no public bucket policy or ACL.
+
+**Changing providers.** Every file row records the driver that stored it. Reads, downloads and deletions always use that driver, not today's default, so changing `STORAGE_DRIVER` never strands existing files:
+
+- keep the old provider's settings while it still holds files;
+- if a file's driver is no longer configured, requests for it return `503`;
+- the cleanup job processes every configured driver;
+- replacing a file's content (`PUT /files/:id/content`) moves it to the current driver.
 
 What every upload goes through:
 
-1. `multipart/form-data` parsed into memory with hard limits: `UPLOAD_MAX_FILE_SIZE_MB`, `UPLOAD_MAX_FILES`, 10 text fields. An oversized file is cut off while streaming (`413`).
-2. The **real** type is detected from the content (magic bytes; text must be valid UTF-8 without control characters). The client's MIME type and extension are ignored. SVG and HTML are never accepted as images.
+1. `multipart/form-data` is streamed to temporary files in `<os tmpdir>/api-uploads`:
+   - the directory is mode `0700`; the files have random names and are removed when the response ends, whatever the outcome;
+   - memory use stays flat regardless of file size;
+   - hard limits apply: `UPLOAD_MAX_FILE_SIZE_MB`, `UPLOAD_MAX_FILES`, 10 text fields;
+   - an oversized file is cut off while streaming (`413`) and its partial file is removed.
+2. The **real** type is detected from the content:
+   - magic bytes, from the first 16 bytes;
+   - text must be valid UTF-8 without control characters, checked in one streaming pass.
+
+   Storage drivers then stream from the temp file: local copy, S3 PUT with `Content-Length`, Cloudinary file-backed `Blob`. The client's MIME type and extension are ignored. SVG and HTML are never accepted as images.
+
 3. The type must be in `UPLOAD_ALLOWED_TYPES` (`415` otherwise). A multi-file upload is all-or-nothing.
 4. The object key is generated (`uploads/<uuid>.<ext>`); the original name is only stored, sanitized, for display.
 5. Downloads send `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, and `Content-Disposition: attachment` for everything except images.
@@ -186,7 +209,7 @@ await recordAudit(
 - `metadata` is sanitized at any depth: keys matching password, token, secret, authorization, cookie, api key, signature or credential become `[REDACTED]`.
 - Read access: `GET /api/v1/audit-logs` with `audit:read` (admin by default). Filters: `actorId`, `action` (exact, or a prefix ending in `.` such as `user.`), `entityType`, `entityId`, `q`, date range.
 
-Recorded today: `auth.*` (Phase 3), `user.created`, `user.updated`, `user.activated`, `user.deactivated`, `user.roles_changed` (from/to role names), `user.password_reset_sent`, `user.profile_updated`, `user.avatar_updated`, `user.avatar_removed`, `file.uploaded`, `file.replaced`, `file.deleted`. The Category module adds its CRUD events in Phase 7.
+Recorded today: `auth.*` (Phase 3), `user.created`, `user.updated`, `user.activated`, `user.deactivated`, `user.roles_changed` (from/to role names), `user.password_reset_sent`, `user.profile_updated`, `role.created`, `role.updated`, `role.permissions_changed`, `role.deleted`, `user.avatar_updated`, `user.avatar_removed`, `file.uploaded`, `file.replaced`, `file.deleted`. The Category module adds its CRUD events in Phase 7.
 
 ## Background jobs
 

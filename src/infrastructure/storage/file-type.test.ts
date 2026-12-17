@@ -1,5 +1,18 @@
-import { describe, expect, it } from 'vitest';
-import { detectFileType, sanitizeFilename } from './file-type.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { detectFileType as detectAt, sanitizeFilename } from './file-type.js';
+
+const dir = await mkdtemp(path.join(tmpdir(), 'file-type-test-'));
+afterAll(() => rm(dir, { recursive: true, force: true }));
+let n = 0;
+/** Writes the bytes to a temp file and detects its type (detection reads from disk). */
+async function detectFileType(buf: Buffer, declared?: string) {
+  const file = path.join(dir, (n++).toString());
+  await writeFile(file, buf);
+  return detectAt(file, declared);
+}
 
 const bytes = (...b: number[]) => Buffer.from(b);
 const PNG = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0);
@@ -15,23 +28,30 @@ describe('detectFileType (content, not the declared type)', () => {
     ],
     ['application/pdf', Buffer.from('%PDF-1.7\n')],
     ['text/plain', Buffer.from('hello\tworld\r\n')],
-  ])('detects %s', (type, buf) => {
-    expect(detectFileType(buf)).toBe(type);
+  ])('detects %s', async (type, buf) => {
+    expect(await detectFileType(buf)).toBe(type);
   });
 
-  it('uses the declared type only to choose between text types', () => {
-    expect(detectFileType(Buffer.from('a,b\n1,2\n'), 'text/csv')).toBe('text/csv');
-    expect(detectFileType(PNG, 'text/csv')).toBe('image/png');
+  it('uses the declared type only to choose between text types', async () => {
+    expect(await detectFileType(Buffer.from('a,b\n1,2\n'), 'text/csv')).toBe('text/csv');
+    expect(await detectFileType(PNG, 'text/csv')).toBe('image/png');
   });
 
-  it('rejects disguised or unknown content', () => {
-    expect(detectFileType(Buffer.from('MZ\x90\x00binary'), 'image/png')).toBeUndefined(); // exe
-    expect(detectFileType(bytes(0xc3, 0x28))).toBeUndefined(); // invalid UTF-8
-    expect(detectFileType(Buffer.alloc(0))).toBeUndefined();
+  it('rejects disguised or unknown content', async () => {
+    expect(await detectFileType(Buffer.from('MZ\x90\x00binary'), 'image/png')).toBeUndefined(); // exe
+    expect(await detectFileType(bytes(0xc3, 0x28))).toBeUndefined(); // invalid UTF-8
+    expect(await detectFileType(Buffer.alloc(0))).toBeUndefined();
     // SVG is plain text by bytes but never declared as an image here: stored as text/plain at most.
-    expect(detectFileType(Buffer.from('<svg onload="alert(1)"/>'), 'image/svg+xml')).toBe(
+    expect(await detectFileType(Buffer.from('<svg onload="alert(1)"/>'), 'image/svg+xml')).toBe(
       'text/plain',
     );
+  });
+
+  it('validates text across stream chunks', async () => {
+    const big = Buffer.from('é'.repeat(100_000)); // multi-byte characters split across chunks
+    expect(await detectFileType(big)).toBe('text/plain');
+    expect(await detectFileType(Buffer.concat([big, Buffer.from([0])]))).toBeUndefined();
+    expect(await detectFileType(Buffer.concat([big, bytes(0xc3)]))).toBeUndefined(); // truncated
   });
 });
 

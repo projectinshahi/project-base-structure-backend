@@ -135,6 +135,17 @@ export function passwordChangedEmail(to: Recipient): MailMessage {
   });
 }
 
+/** Sent to the PREVIOUS address after an administrator changes it (the new one is not shown). */
+export function emailChangedEmail(to: Recipient): MailMessage {
+  return renderEmail(to, {
+    subject: 'Your account email was changed',
+    lines: [
+      'An administrator changed the email address of your account. Emails now go to the new address.',
+      'If you did not expect this, contact your administrator or support.',
+    ],
+  });
+}
+
 /** Sent instead of revealing "email already registered" to whoever submitted the form. */
 export function accountExistsEmail(to: Recipient): MailMessage {
   return renderEmail(to, {

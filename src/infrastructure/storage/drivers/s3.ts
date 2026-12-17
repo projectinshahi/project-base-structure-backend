@@ -1,3 +1,5 @@
+import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import { AwsClient } from 'aws4fetch';
 import type { StorageDriver } from '../storage.js';
 
@@ -31,7 +33,11 @@ export function createS3Driver(options: S3Options, fetchImpl: typeof fetch = fet
       ? `${endpoint.origin}/${options.bucket}/${encodedKey(key)}`
       : `${endpoint.protocol}//${options.bucket}.${endpoint.host}/${encodedKey(key)}`;
 
-  async function send(method: 'PUT' | 'DELETE', key: string, init: RequestInit = {}) {
+  async function send(
+    method: 'PUT' | 'DELETE',
+    key: string,
+    init: RequestInit & { duplex?: 'half' } = {},
+  ) {
     const signed = await client.sign(objectUrl(key), { method, ...init });
     const res = await fetchImpl(signed);
     // Status only: S3 error bodies can echo request details.
@@ -42,8 +48,15 @@ export function createS3Driver(options: S3Options, fetchImpl: typeof fetch = fet
 
   return {
     name: 's3',
-    put: (key, body, contentType) =>
-      send('PUT', key, { body, headers: { 'content-type': contentType } }),
+    publicDelivery: false,
+    // Streamed from disk with an explicit length (S3 rejects chunked uploads). The payload is
+    // sent as UNSIGNED-PAYLOAD over HTTPS, so the file is read only once.
+    put: (key, source, contentType) =>
+      send('PUT', key, {
+        body: Readable.toWeb(createReadStream(source.path)) as ReadableStream<Uint8Array>,
+        duplex: 'half',
+        headers: { 'content-type': contentType, 'content-length': source.size.toString() },
+      }),
     delete: (key) => send('DELETE', key),
     async download(key) {
       const url = new URL(objectUrl(key));

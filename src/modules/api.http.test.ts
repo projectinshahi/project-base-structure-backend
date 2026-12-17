@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
@@ -89,6 +89,10 @@ describe('authentication and permissions are enforced on every new endpoint', ()
     ['get', '/api/v1/roles'],
     ['get', '/api/v1/permissions'],
     ['patch', '/api/v1/users/me'],
+    ['post', '/api/v1/roles'],
+    ['patch', `/api/v1/roles/${ID}`],
+    ['put', `/api/v1/roles/${ID}/permissions`],
+    ['delete', `/api/v1/roles/${ID}`],
   ] as const)('%s %s without a token → 401', async (method, url) => {
     const res = await request(app)[method](url);
     expect(res.status).toBe(401);
@@ -102,6 +106,10 @@ describe('authentication and permissions are enforced on every new endpoint', ()
     ['post', `/api/v1/users/${ID}/password-reset`],
     ['get', '/api/v1/audit-logs'],
     ['get', '/api/v1/roles'],
+    ['post', '/api/v1/roles'],
+    ['patch', `/api/v1/roles/${ID}`],
+    ['put', `/api/v1/roles/${ID}/permissions`],
+    ['delete', `/api/v1/roles/${ID}`],
   ] as const)('%s %s without the permission → 403', async (method, url) => {
     const res = await request(app)
       [method](url)
@@ -121,6 +129,23 @@ describe('authentication and permissions are enforced on every new endpoint', ()
     const res = await request(app).get('/api/v1/users?isAdmin=true').set('Authorization', auth);
     expect(res.status).toBe(400);
     expect(res.body.error.details).toEqual([{ field: 'isAdmin', message: 'Unknown field' }]);
+  });
+
+  it('validates role names and rejects unexpected fields on role management', async () => {
+    as(['roles:create', 'roles:update']);
+    const auth = await bearer();
+    for (const body of [
+      { name: 'Admin Team', permissions: [] }, // not a slug
+      { name: 'editors', permissions: [], isSystem: true }, // cannot create system roles
+    ]) {
+      const res = await request(app).post('/api/v1/roles').set('Authorization', auth).send(body);
+      expect(res.status).toBe(400);
+    }
+    const empty = await request(app)
+      .patch(`/api/v1/roles/${ID}`)
+      .set('Authorization', auth)
+      .send({});
+    expect(empty.status).toBe(400);
   });
 
   it('rejects mass assignment on role changes', async () => {
@@ -156,6 +181,19 @@ describe('uploads', () => {
       });
     expect(res.status).toBe(415);
     expect(filesRepo.createFile).not.toHaveBeenCalled();
+  });
+
+  it('streams uploads to temporary files and removes them when the response ends', async () => {
+    const tmp = path.join(tmpdir(), 'api-uploads');
+    for (const content of [PNG, Buffer.from('MZ\x90\x00\x03')]) {
+      await request(app)
+        .post('/api/v1/files')
+        .set('Authorization', await bearer())
+        .attach('files', content, { filename: 'a.png', contentType: 'image/png' });
+    }
+    await vi.waitFor(async () => {
+      expect(await readdir(tmp)).toEqual([]);
+    });
   });
 
   it('requires multipart (415) and at least one file (400)', async () => {

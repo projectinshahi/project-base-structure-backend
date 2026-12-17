@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { openAsBlob } from 'node:fs';
 import type { StorageDriver } from '../storage.js';
 
 export interface CloudinaryOptions {
@@ -24,8 +25,8 @@ export function cloudinarySignature(params: Record<string, string>, apiSecret: s
 /**
  * Cloudinary via its REST upload API (no SDK). Images are stored as "image" resources (public id
  * without extension); everything else as "raw" (public id keeps the extension).
- * Delivery URLs are public but unguessable (random UUID keys) — use local or S3 storage when
- * files must only be reachable through the API's authorization checks.
+ * Delivery URLs are public (unguessable, but not authorized): this driver only ever receives
+ * public files (STORAGE_PUBLIC_DRIVER); private files stay on local or S3 storage.
  */
 export function createCloudinaryDriver(
   options: CloudinaryOptions,
@@ -53,13 +54,12 @@ export function createCloudinaryDriver(
 
   return {
     name: 'cloudinary',
-    async put(key, body, contentType) {
+    publicDelivery: true,
+    async put(key, source, contentType) {
       const { type, publicId } = resource(key, contentType);
-      await call(
-        `${type}/upload`,
-        { public_id: publicId, overwrite: 'false' },
-        new Blob([new Uint8Array(body)], { type: contentType }),
-      );
+      // A file-backed Blob: read lazily while the request is sent, never loaded whole.
+      const file = await openAsBlob(source.path, { type: contentType });
+      await call(`${type}/upload`, { public_id: publicId, overwrite: 'false' }, file);
     },
     async delete(key, contentType) {
       const { type, publicId } = resource(key, contentType);

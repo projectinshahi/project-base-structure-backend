@@ -1,5 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { storage, type StorageDriver } from '../../infrastructure/storage/storage.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  configuredDrivers,
+  type StorageDriver,
+  storageDriver,
+  StorageNotConfiguredError,
+  uploadDriver,
+} from '../../infrastructure/storage/storage.js';
 import { recordAudit } from '../audit/audit.service.js';
 import * as repo from './files.repository.js';
 import * as files from './files.service.js';
@@ -9,18 +18,34 @@ vi.mock('./files.repository.js');
 vi.mock('../audit/audit.service.js');
 vi.mock('../../infrastructure/storage/storage.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  storage: vi.fn(),
+  storageDriver: vi.fn(),
+  uploadDriver: vi.fn(),
+  configuredDrivers: vi.fn(),
 }));
 
-const driver = {
-  name: 'local',
-  put: vi.fn(),
-  delete: vi.fn(),
-  download: vi.fn(),
-} satisfies StorageDriver;
+const fakeDriver = (name: 'local' | 's3') =>
+  ({
+    name,
+    publicDelivery: false,
+    put: vi.fn(),
+    delete: vi.fn(),
+    download: vi.fn(),
+  }) satisfies StorageDriver;
+const driver = fakeDriver('local');
+const s3 = fakeDriver('s3');
+
+// Uploads arrive as temporary files on disk (multer disk storage).
+const dir = await mkdtemp(path.join(tmpdir(), 'files-service-test-'));
+afterAll(() => rm(dir, { recursive: true, force: true }));
+async function upload(name: string, bytes: Buffer, mimetype: string) {
+  const file = path.join(dir, name);
+  await writeFile(file, bytes);
+  return { path: file, size: bytes.length, originalname: `../${name}`, mimetype };
+}
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
-const PDF = Buffer.from('%PDF-1.7\n');
-const png = { buffer: PNG, originalname: '../me.png', mimetype: 'image/png' };
+const png = await upload('me.png', PNG, 'image/png');
+const pdfAsPng = await upload('fake.png', Buffer.from('%PDF-1.7\n'), 'image/png');
+const binary = await upload('bin.png', Buffer.from([0, 1, 2]), 'image/png');
 const ctx = {};
 const owner = { userId: 'owner-1', permissions: new Set(['files:upload']) };
 const other = { userId: 'other-1', permissions: new Set(['files:upload']) };
@@ -42,9 +67,20 @@ const row = (over: Partial<repo.FileRow> = {}): repo.FileRow => ({
 });
 
 beforeEach(() => {
-  vi.mocked(storage).mockResolvedValue(driver);
-  driver.put.mockResolvedValue(undefined);
-  driver.delete.mockResolvedValue(undefined);
+  // The registry: local is the default; s3 still holds older files; cloudinary is not configured.
+  vi.mocked(storageDriver).mockImplementation((name) =>
+    name === 'local'
+      ? Promise.resolve(driver)
+      : name === 's3'
+        ? Promise.resolve(s3)
+        : Promise.reject(new StorageNotConfiguredError(name)),
+  );
+  vi.mocked(uploadDriver).mockResolvedValue(driver);
+  vi.mocked(configuredDrivers).mockReturnValue(['local', 's3']);
+  for (const d of [driver, s3]) {
+    d.put.mockResolvedValue(undefined);
+    d.delete.mockResolvedValue(undefined);
+  }
   vi.mocked(repo.createFile).mockImplementation((data) =>
     Promise.resolve(row({ id: 'new', key: data.key, ownerId: data.ownerId ?? null })),
   );
@@ -57,20 +93,21 @@ afterEach(() => {
 describe('validation', () => {
   const rules = { allowedTypes: ['image/png'] as const, maxFileSize: 100 };
 
-  it('accepts by content and sanitizes the display name', () => {
-    expect(files.validateUpload(png, rules)).toEqual({ type: 'image/png', originalName: 'me.png' });
+  it('accepts by content and sanitizes the display name', async () => {
+    expect(await files.validateUpload(png, rules)).toEqual({
+      type: 'image/png',
+      originalName: 'me.png',
+    });
   });
 
-  it('rejects disallowed content even with an allowed declared type (415)', () => {
-    expect(() => files.validateUpload({ ...png, buffer: PDF }, rules)).toThrow(
-      expect.objectContaining({ status: 415 }),
-    );
+  it('rejects disallowed content even with an allowed declared type (415)', async () => {
+    await expect(files.validateUpload(pdfAsPng, rules)).rejects.toMatchObject({ status: 415 });
   });
 
-  it('rejects oversized files (413)', () => {
-    expect(() => files.validateUpload({ ...png, buffer: Buffer.alloc(101, 1) }, rules)).toThrow(
-      expect.objectContaining({ status: 413 }),
-    );
+  it('rejects oversized files (413)', async () => {
+    await expect(files.validateUpload({ ...png, size: 101 }, rules)).rejects.toMatchObject({
+      status: 413,
+    });
   });
 });
 
@@ -115,6 +152,8 @@ describe('upload, replace, delete', () => {
     const [dto] = await files.uploadFiles([png], owner, ctx);
     const key = driver.put.mock.calls[0]?.[0] as string;
     expect(key).toMatch(/^uploads\/[0-9a-f-]{36}\.png$/);
+    expect(driver.put.mock.calls[0]?.[1]).toBe(png); // streamed from the temp file
+    expect(uploadDriver).toHaveBeenCalledWith(false);
     expect(vi.mocked(repo.createFile).mock.calls[0]?.[0]).toMatchObject({
       ownerId: 'owner-1',
       mimeType: 'image/png',
@@ -126,9 +165,7 @@ describe('upload, replace, delete', () => {
   });
 
   it('multi-upload is all-or-nothing: one invalid file stores nothing', async () => {
-    await expect(
-      files.uploadFiles([png, { ...png, buffer: Buffer.from([0, 1, 2]) }], owner, ctx),
-    ).rejects.toMatchObject({
+    await expect(files.uploadFiles([png, binary], owner, ctx)).rejects.toMatchObject({
       status: 415,
     });
     expect(driver.put).not.toHaveBeenCalled();
@@ -160,9 +197,9 @@ describe('upload, replace, delete', () => {
 
   it('public files (avatars) keep image-only rules on replace', async () => {
     vi.mocked(repo.findFile).mockResolvedValue(row({ isPublic: true }));
-    await expect(
-      files.replaceFile('file-1', { ...png, buffer: PDF }, owner, ctx),
-    ).rejects.toMatchObject({ status: 415 });
+    await expect(files.replaceFile('file-1', pdfAsPng, owner, ctx)).rejects.toMatchObject({
+      status: 415,
+    });
   });
 
   it('delete hides the row first; a failed storage delete is left for the cleanup job', async () => {
@@ -172,8 +209,39 @@ describe('upload, replace, delete', () => {
     expect(repo.deleteRow).not.toHaveBeenCalled();
   });
 
-  it('files stored by another driver are reported as unavailable (503)', async () => {
+  it('public files go to the public upload driver', async () => {
+    await files.storeFile(png, { ownerId: 'owner-1', isPublic: true });
+    expect(uploadDriver).toHaveBeenCalledWith(true);
+    expect(vi.mocked(repo.createFile).mock.calls[0]?.[0]).toMatchObject({
+      driver: 'local',
+      isPublic: true,
+    });
+  });
+});
+
+describe('files on a previous storage provider', () => {
+  it('are served and deleted by the driver that stored them, not the default', async () => {
     vi.mocked(repo.findFile).mockResolvedValue(row({ driver: 's3' }));
+    s3.download.mockResolvedValue({ url: 'https://signed.example/x' });
+    expect((await files.openFile('file-1', owner)).content).toEqual({
+      url: 'https://signed.example/x',
+    });
+    await files.deleteFile('file-1', owner, ctx);
+    expect(s3.delete).toHaveBeenCalledWith('uploads/old.png', 'image/png');
+    expect(driver.delete).not.toHaveBeenCalled();
+  });
+
+  it('replace moves the file to the current driver and deletes the old object', async () => {
+    vi.mocked(repo.findFile).mockResolvedValue(row({ driver: 's3' }));
+    vi.mocked(repo.updateFile).mockResolvedValue(row({ key: 'uploads/new.png' }));
+    await files.replaceFile('file-1', png, owner, ctx);
+    expect(vi.mocked(repo.updateFile).mock.calls[0]?.[1]).toMatchObject({ driver: 'local' });
+    expect(driver.put).toHaveBeenCalled();
+    expect(s3.delete).toHaveBeenCalledWith('uploads/old.png', 'image/png');
+  });
+
+  it('report 503 when that driver is no longer configured', async () => {
+    vi.mocked(repo.findFile).mockResolvedValue(row({ driver: 'cloudinary' }));
     await expect(files.openFile('file-1', owner)).rejects.toMatchObject({ status: 503 });
   });
 });
@@ -193,5 +261,7 @@ describe('attach and cleanup', () => {
     const cutoff = vi.mocked(repo.markOrphans).mock.calls[0]?.[0];
     expect(cutoff?.toISOString()).toBe('2026-12-16T12:00:00.000Z'); // FILE_ORPHAN_TTL default 24h
     expect(repo.deleteRow).toHaveBeenCalledWith('a');
+    // Every configured driver is cleaned, including providers that only hold older files.
+    expect(repo.findPendingDeletion).toHaveBeenCalledWith(['local', 's3'], 200);
   });
 });

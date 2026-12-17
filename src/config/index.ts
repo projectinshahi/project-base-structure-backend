@@ -81,6 +81,7 @@ export const config = {
   },
   storage: {
     driver: env.STORAGE_DRIVER,
+    publicDriver: env.STORAGE_PUBLIC_DRIVER ?? env.STORAGE_DRIVER,
     localDir: env.STORAGE_LOCAL_DIR,
     s3: {
       bucket: env.S3_BUCKET ?? '',

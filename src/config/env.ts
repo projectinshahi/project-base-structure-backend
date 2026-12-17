@@ -171,7 +171,15 @@ export const envSchema = z
     SMTP_PASSWORD: optionalString,
 
     // ── File storage & uploads ──
-    STORAGE_DRIVER: z.enum(['local', 's3', 'cloudinary']).default('local'),
+    /** Driver for new private uploads. Must keep bytes behind the API's authorization checks. */
+    STORAGE_DRIVER: z
+      .enum(['local', 's3'], {
+        error:
+          'must be local or s3 (Cloudinary delivery URLs are public: select it with STORAGE_PUBLIC_DRIVER)',
+      })
+      .default('local'),
+    /** Driver for new public uploads (avatars). Empty = STORAGE_DRIVER. */
+    STORAGE_PUBLIC_DRIVER: optionalString.pipe(z.enum(['local', 's3', 'cloudinary']).optional()),
     /** Local driver: directory for uploaded files (relative to the project root or absolute). */
     STORAGE_LOCAL_DIR: z.string().trim().min(1).default('storage/uploads'),
     S3_BUCKET: optionalString,
@@ -236,23 +244,24 @@ export const envSchema = z
         ctx.addIssue({ code: 'custom', path: [key], message: `required when ${when}` });
     };
     if (env.MAIL_DRIVER === 'smtp') need('SMTP_HOST', 'MAIL_DRIVER=smtp');
-    if (env.STORAGE_DRIVER === 's3') {
+    const drivers = new Set([env.STORAGE_DRIVER, env.STORAGE_PUBLIC_DRIVER]);
+    if (drivers.has('s3')) {
       for (const key of [
         'S3_BUCKET',
         'S3_REGION',
         'S3_ACCESS_KEY_ID',
         'S3_SECRET_ACCESS_KEY',
       ] as const) {
-        need(key, 'STORAGE_DRIVER=s3');
+        need(key, 's3 storage is selected');
       }
     }
-    if (env.STORAGE_DRIVER === 'cloudinary') {
+    if (drivers.has('cloudinary')) {
       for (const key of [
         'CLOUDINARY_CLOUD_NAME',
         'CLOUDINARY_API_KEY',
         'CLOUDINARY_API_SECRET',
       ] as const) {
-        need(key, 'STORAGE_DRIVER=cloudinary');
+        need(key, 'cloudinary storage is selected');
       }
     }
     if (env.NODE_ENV !== 'production') return;

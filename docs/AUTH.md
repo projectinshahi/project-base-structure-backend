@@ -6,19 +6,19 @@ The `auth` module (`src/modules/auth`) is project-agnostic. Its behaviour comes 
 
 Base path: `/api/v1/auth`. Every response uses the standard envelope (see the [README](../README.md#api-conventions)).
 
-| Method | Path                   | Auth           | Body                               | Success                         | Limits / protection             |
-| ------ | ---------------------- | -------------- | ---------------------------------- | ------------------------------- | ------------------------------- |
-| POST   | `/register`            | —              | `{ name, email, password }`        | `202` generic message           | auth limiter; 403 when disabled |
-| POST   | `/login`               | —              | `{ email, password }`              | `200` token response + cookie   | auth limiter                    |
-| POST   | `/refresh`             | refresh cookie | `{}`                               | `200` token response (+ cookie) | CSRF check; global limiter      |
-| POST   | `/logout`              | refresh cookie | `{}`                               | `204`, cookie cleared           | CSRF check                      |
-| POST   | `/logout-all`          | Bearer         | `{}`                               | `204`, all sessions revoked     | —                               |
-| GET    | `/me`                  | Bearer         | —                                  | `200` current user              | —                               |
-| POST   | `/forgot-password`     | —              | `{ email }`                        | `202` generic message           | auth limiter                    |
-| POST   | `/reset-password`      | —              | `{ token, password }`              | `204`, all sessions revoked     | auth limiter                    |
-| POST   | `/change-password`     | Bearer         | `{ currentPassword, newPassword }` | `200` token response + cookie   | auth limiter                    |
-| POST   | `/verify-email`        | —              | `{ token }`                        | `204`                           | auth limiter; 403 when `off`    |
-| POST   | `/resend-verification` | —              | `{ email }`                        | `202` generic message           | auth limiter; 403 when `off`    |
+| Method | Path                   | Auth           | Body                               | Success                                                              | Limits / protection             |
+| ------ | ---------------------- | -------------- | ---------------------------------- | -------------------------------------------------------------------- | ------------------------------- |
+| POST   | `/register`            | —              | `{ name, email, password }`        | `202` generic message                                                | auth limiter; 403 when disabled |
+| POST   | `/login`               | —              | `{ email, password }`              | `200` token response + cookie                                        | auth limiter                    |
+| POST   | `/refresh`             | refresh cookie | `{}`                               | `200` token response (+ cookie)                                      | CSRF check; global limiter      |
+| POST   | `/logout`              | refresh cookie | `{}`                               | `204`, cookie cleared — always, also without a session (never `401`) | CSRF check                      |
+| POST   | `/logout-all`          | Bearer         | `{}`                               | `204`, all sessions revoked                                          | —                               |
+| GET    | `/me`                  | Bearer         | —                                  | `200` current user                                                   | —                               |
+| POST   | `/forgot-password`     | —              | `{ email }`                        | `202` generic message                                                | auth limiter                    |
+| POST   | `/reset-password`      | —              | `{ token, password }`              | `204`, all sessions revoked                                          | auth limiter                    |
+| POST   | `/change-password`     | Bearer         | `{ currentPassword, newPassword }` | `200` token response + cookie                                        | auth limiter                    |
+| POST   | `/verify-email`        | —              | `{ token }`                        | `204`                                                                | auth limiter; 403 when `off`    |
+| POST   | `/resend-verification` | —              | `{ email }`                        | `202` generic message                                                | auth limiter; 403 when `off`    |
 
 All bodies are **strict**: unknown fields are rejected with `400 VALIDATION_ERROR`. This blocks mass assignment, such as sending `role` on register. Emails are trimmed and lower-cased. Passwords must be 8–128 characters.
 
