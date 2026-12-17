@@ -1,13 +1,17 @@
-/** Machine-readable error codes shared with the frontend (see docs/API.md). */
+/** Machine-readable error codes shared with the frontend (see README → API conventions, docs/AUTH.md). */
 export const ErrorCode = {
   BAD_REQUEST: 'BAD_REQUEST',
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   UNAUTHENTICATED: 'UNAUTHENTICATED',
   TOKEN_EXPIRED: 'TOKEN_EXPIRED',
+  INVALID_TOKEN: 'INVALID_TOKEN',
   FORBIDDEN: 'FORBIDDEN',
+  ACCOUNT_DISABLED: 'ACCOUNT_DISABLED',
+  EMAIL_NOT_VERIFIED: 'EMAIL_NOT_VERIFIED',
   NOT_FOUND: 'NOT_FOUND',
   CONFLICT: 'CONFLICT',
   PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+  UNSUPPORTED_MEDIA_TYPE: 'UNSUPPORTED_MEDIA_TYPE',
   RATE_LIMITED: 'RATE_LIMITED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
@@ -49,8 +53,18 @@ export class AppError extends Error {
   static tokenExpired(message = 'Access token expired') {
     return new AppError(401, ErrorCode.TOKEN_EXPIRED, message);
   }
+  /** A single-use token (password reset, email verification) is unknown, used or expired. */
+  static invalidToken(message = 'This link is invalid or has expired') {
+    return new AppError(400, ErrorCode.INVALID_TOKEN, message);
+  }
   static forbidden(message = 'You do not have permission to perform this action') {
     return new AppError(403, ErrorCode.FORBIDDEN, message);
+  }
+  static accountDisabled(message = 'This account has been deactivated') {
+    return new AppError(403, ErrorCode.ACCOUNT_DISABLED, message);
+  }
+  static emailNotVerified(message = 'Please verify your email address before signing in') {
+    return new AppError(403, ErrorCode.EMAIL_NOT_VERIFIED, message);
   }
   static notFound(resource = 'Resource') {
     return new AppError(404, ErrorCode.NOT_FOUND, `${resource} not found`);

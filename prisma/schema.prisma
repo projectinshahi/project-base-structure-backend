@@ -109,17 +109,20 @@ model UserRole {
 
 /// One row per issued refresh token. `familyId` groups the rotation chain of one login session.
 model RefreshToken {
-  id            String    @id @default(uuid(7)) @db.Uuid
-  userId        String    @map("user_id") @db.Uuid
-  familyId      String    @map("family_id") @db.Uuid
-  tokenHash     String    @unique @map("token_hash")
-  expiresAt     DateTime  @map("expires_at")
-  revokedAt     DateTime? @map("revoked_at")
-  revokedReason String?   @map("revoked_reason")
-  replacedById  String?   @map("replaced_by_id") @db.Uuid
-  ip            String?
-  userAgent     String?   @map("user_agent")
-  createdAt     DateTime  @default(now()) @map("created_at")
+  id               String    @id @default(uuid(7)) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  familyId         String    @map("family_id") @db.Uuid
+  tokenHash        String    @unique @map("token_hash")
+  /// Sliding expiry of this token (REFRESH_TOKEN_TTL), capped by sessionExpiresAt.
+  expiresAt        DateTime  @map("expires_at")
+  /// Absolute end of the login session (SESSION_MAX_AGE); inherited unchanged on rotation.
+  sessionExpiresAt DateTime  @map("session_expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  revokedReason    String?   @map("revoked_reason")
+  replacedById     String?   @map("replaced_by_id") @db.Uuid
+  ip               String?
+  userAgent        String?   @map("user_agent")
+  createdAt        DateTime  @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

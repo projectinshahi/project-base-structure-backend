@@ -70,6 +70,7 @@ CREATE TABLE "refresh_tokens" (
     "family_id" UUID NOT NULL,
     "token_hash" TEXT NOT NULL,
     "expires_at" TIMESTAMP(3) NOT NULL,
+    "session_expires_at" TIMESTAMP(3) NOT NULL,
     "revoked_at" TIMESTAMP(3),
     "revoked_reason" TEXT,
     "replaced_by_id" UUID,

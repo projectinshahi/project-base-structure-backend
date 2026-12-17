@@ -11,18 +11,20 @@ const TEMPLATE = [
 ].join('\n');
 
 describe('mergeEnvTemplate', () => {
-  it('creates a new file from the template, filling only empty/placeholder values', () => {
+  it('creates a new file from the template with the given answers applied', () => {
     const r = mergeEnvTemplate(TEMPLATE, null, {
       JWT_ACCESS_SECRET: 'generated',
       DATABASE_URL: 'postgresql://u:p@db.example.net/app',
-      APP_NAME: 'ignored because template value is real',
+      APP_NAME: 'Acme Portal', // answers replace real defaults too
+      PORT: '4000', // same as the template: untouched, not reported
     });
     const env = parseEnvText(r.text);
     expect(env.JWT_ACCESS_SECRET).toBe('generated');
     expect(env.DATABASE_URL).toBe('postgresql://u:p@db.example.net/app');
-    expect(env.APP_NAME).toBe('My App');
+    expect(env.APP_NAME).toBe('Acme Portal');
+    expect(env.PORT).toBe('4000');
     expect(r.text).toContain('# App');
-    expect(r.written.sort()).toEqual(['DATABASE_URL', 'JWT_ACCESS_SECRET']);
+    expect(r.written.sort()).toEqual(['APP_NAME', 'DATABASE_URL', 'JWT_ACCESS_SECRET']);
   });
 
   it('never modifies existing values — even empty ones — and appends only missing keys', () => {

@@ -13,6 +13,37 @@ export interface PermissionDefinition {
   defaultRoles?: SystemRoleName[];
 }
 
+export interface PermissionMeta {
+  description: string;
+  defaultRoles?: SystemRoleName[];
+}
+
+/**
+ * Declares a resource's permissions once and returns:
+ *  - `keys`: typed constants for code, e.g. `CATEGORY_PERMISSIONS.keys.create` → "categories:create"
+ *  - `definitions`: the list registered on the module and synced to the database by the seed
+ *
+ * @example
+ *   export const INVOICE_PERMISSIONS = definePermissions('invoices', {
+ *     read: { description: 'View invoices', defaultRoles: ['user'] },
+ *     approve: { description: 'Approve invoices' },
+ *   });
+ *   router.post('/:id/approve', authenticate, authorize(INVOICE_PERMISSIONS.keys.approve), ...);
+ */
+export function definePermissions<
+  const R extends string,
+  const A extends Record<string, PermissionMeta>,
+>(resource: R, actions: A) {
+  const keys = {} as { [K in keyof A & string]: `${R}:${K}` };
+  const definitions: PermissionDefinition[] = [];
+  for (const [action, meta] of Object.entries(actions)) {
+    const key = `${resource}:${action}`;
+    (keys as Record<string, string>)[action] = key;
+    definitions.push({ key, ...meta });
+  }
+  return { keys: Object.freeze(keys), definitions } as const;
+}
+
 export interface SeedContext {
   db: PrismaClient;
   logger: Logger;

@@ -1,7 +1,7 @@
 import type { Response } from 'express';
 import type { ErrorCode, ErrorDetail } from './app-error.js';
 
-/** Standard envelopes — the contract shared with the frontend (docs/API.md). */
+/** Standard envelopes — the contract shared with the frontend (README → API conventions). */
 export interface SuccessBody<T> {
   success: true;
   data: T;

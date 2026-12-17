@@ -4,7 +4,7 @@ Reusable, production-oriented REST API foundation: **Node.js 24 · Express 5 · 
 
 Clone it, run `npm run setup`, connect a database, and start building features. Project-specific values live in environment variables. Nothing in the code is tied to one company or client.
 
-> **Status:** foundation and database architecture are in place. Authentication, RBAC endpoints, shared services (mail, storage, jobs, audit, notifications), Swagger and the Category CRUD are being added in subsequent phases.
+> **Status:** foundation, database architecture, authentication, authorization and HTTP security are in place. User/role management endpoints, shared services (mail, storage, jobs, notifications), Swagger and the Category CRUD come in later phases.
 
 ## Contents
 
@@ -80,14 +80,18 @@ src/
 ├── config/                    env.ts (Zod validation) → index.ts (typed `config`, the only config import)
 ├── core/                      project-agnostic HTTP building blocks
 │   ├── http/                  AppError + error codes, response envelope helpers
-│   ├── middleware/            request-id, error-handler, not-found
-│   ├── security/              password hashing (argon2id)
+│   ├── http/handler.ts        typed Zod validation wrapper for routes
+│   ├── middleware/            request-id, error-handler, not-found, security (helmet, CORS, rate limits, CSRF)
+│   ├── security/              password hashing (argon2id), opaque tokens
 │   └── utils/
 ├── infrastructure/            adapters to the outside world
 │   ├── database/              prisma client, transactions, health check, destructive-op safety guard
-│   └── logger/                pino with redaction
+│   ├── logger/                pino with redaction
+│   └── mail/                  sendMail() (console driver; SMTP in Phase 4)
 ├── modules/                   features; registered in modules/registry.ts
 │   ├── module.types.ts        AppModule contract (router + permissions + sample seed)
+│   ├── auth/                  sessions, passwords, email verification, authenticate/authorize
+│   ├── audit/                 recordAudit()
 │   ├── health/  rbac/  users/
 │   └── categories/            ★ sample module (removable)
 └── generated/prisma/          Prisma client (generated, git-ignored)
@@ -110,10 +114,16 @@ See [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Success:** `{ "success": true, "data": … }`. Lists add `"meta": { page, pageSize, totalItems, totalPages }`.
 - **Error:** `{ "success": false, "error": { code, message, details? }, "requestId" }`. Error codes are listed in `src/core/http/app-error.ts`.
 - Every response carries an `X-Request-ID` header, which also appears in the logs.
+- **Auth:** `Authorization: Bearer <accessToken>`. The refresh token lives only in an httpOnly cookie. Endpoints, flows and RBAC usage are in [docs/AUTH.md](docs/AUTH.md).
 
 ## Testing
 
-- `npm test` runs DB-free unit tests: config validation, error mapping, envelopes, health, the safety guard, setup merge logic, and the module registry.
+- `npm test` runs DB-free unit tests:
+  - config validation, error mapping, envelopes, health, the safety guard, setup merge logic and the module registry;
+  - auth: token, session rotation and reuse, flows and flags, HTTP-level security, RBAC guards.
+
+  Only the database repository, mail and audit are mocked, and only in isolated unit tests.
+
 - `npm run test:integration` needs a **separate** test database. Copy `.env.test.example` to `.env.test` (or run `npm run setup -- --test`), set its URL, then deliberately set `TEST_DATABASE_RESET_ALLOWED=true`. The suite resets that database on every run, behind the guard described in [docs/DATABASE.md](docs/DATABASE.md#test-database-and-safety-guard).
 
 ## Further documentation
@@ -121,3 +131,4 @@ See [ARCHITECTURE.md](ARCHITECTURE.md).
 - [ARCHITECTURE.md](ARCHITECTURE.md): layers, decisions, dependencies
 - [docs/DATABASE.md](docs/DATABASE.md): connection, schema, migrations, seeding, test DB guard
 - [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md): every environment variable
+- [docs/AUTH.md](docs/AUTH.md): auth endpoints, token/session lifecycle, RBAC usage, security measures

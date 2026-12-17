@@ -13,7 +13,44 @@ describe('parseEnv', () => {
     const env = parseEnv(base);
     expect(env).toMatchObject({ NODE_ENV: 'development', PORT: 4000, JWT_ACCESS_TTL: '15m' });
     expect(env.AUTH_REGISTRATION_ENABLED).toBe(true);
-    expect(env.AUTH_EMAIL_VERIFICATION_REQUIRED).toBe(false);
+    expect(env.AUTH_EMAIL_VERIFICATION).toBe('optional');
+    expect(env.COOKIE_SAMESITE).toBe('strict');
+    expect(env.CORS_ORIGINS).toBeUndefined();
+  });
+
+  it('validates auth/session settings', () => {
+    expect(() => parseEnv({ ...base, AUTH_EMAIL_VERIFICATION: 'maybe' })).toThrow(
+      /AUTH_EMAIL_VERIFICATION/,
+    );
+    expect(() => parseEnv({ ...base, JWT_ACCESS_TTL: '15 minutes' })).toThrow(/JWT_ACCESS_TTL/);
+    expect(() => parseEnv({ ...base, REFRESH_TOKEN_TTL: '60d', SESSION_MAX_AGE: '30d' })).toThrow(
+      /REFRESH_TOKEN_TTL/,
+    );
+    expect(() => parseEnv({ ...base, COOKIE_SAMESITE: 'none' })).toThrow(/COOKIE_SAMESITE/);
+    expect(() =>
+      parseEnv({ ...base, COOKIE_SAMESITE: 'none', COOKIE_SECURE: 'true' }),
+    ).not.toThrow();
+  });
+
+  it('requires secure cookies in production', () => {
+    const prod = { ...base, NODE_ENV: 'production', JWT_ACCESS_SECRET: 'k'.repeat(40) };
+    expect(() => parseEnv(prod)).not.toThrow();
+    expect(() => parseEnv({ ...prod, COOKIE_SECURE: 'false' })).toThrow(/COOKIE_SECURE/);
+    expect(parseEnv({ ...prod, COOKIE_SECURE: '' }).COOKIE_SECURE).toBeUndefined();
+  });
+
+  it('normalizes CORS_ORIGINS and rejects invalid entries', () => {
+    expect(
+      parseEnv({ ...base, CORS_ORIGINS: 'https://a.example.com/, https://b.example.com:8443/x' })
+        .CORS_ORIGINS,
+    ).toEqual(['https://a.example.com', 'https://b.example.com:8443']);
+    expect(() => parseEnv({ ...base, CORS_ORIGINS: 'not a url' })).toThrow(/CORS_ORIGINS/);
+  });
+
+  it('refuses the renamed AUTH_EMAIL_VERIFICATION_REQUIRED instead of ignoring it', () => {
+    expect(() => parseEnv({ ...base, AUTH_EMAIL_VERIFICATION_REQUIRED: 'true' })).toThrow(
+      /AUTH_EMAIL_VERIFICATION_REQUIRED: renamed/,
+    );
   });
 
   it('fails fast listing every invalid variable without echoing values', () => {

@@ -31,6 +31,23 @@ describe('toAppError', () => {
     expect(toAppError(prismaError('P2003')).status).toBe(409);
   });
 
+  it('maps database connectivity failures to 503 SERVICE_UNAVAILABLE', () => {
+    for (const code of ['P1001', 'P1002', 'P2024']) {
+      expect(toAppError(prismaError(code))).toMatchObject({
+        status: 503,
+        code: 'SERVICE_UNAVAILABLE',
+      });
+    }
+  });
+
+  it('reports each unknown key of a strict object as its own field', () => {
+    const result = z.strictObject({ a: z.string() }).safeParse({ a: 'x', role: 1, status: 2 });
+    expect(toAppError(result.error).details).toEqual([
+      { field: 'role', message: 'Unknown field' },
+      { field: 'status', message: 'Unknown field' },
+    ]);
+  });
+
   it('maps body-parser errors', () => {
     expect(toAppError({ type: 'entity.parse.failed' }).status).toBe(400);
     expect(toAppError({ type: 'entity.too.large' })).toMatchObject({

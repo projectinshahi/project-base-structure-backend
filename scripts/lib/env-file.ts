@@ -38,8 +38,8 @@ export interface MergeResult {
 
 /**
  * Builds the content of an env file from its template WITHOUT touching existing values.
- *  - existing === null → new file = template, with `fill` applied to keys whose template value
- *    is empty or a placeholder.
+ *  - existing === null → new file = template, with `fill` (the user's answers and generated
+ *    secrets) applied wherever it differs from the template value.
  *  - existing present  → existing text unchanged; template keys missing from it are APPENDED
  *    (using `fill` or the template default). Existing keys are never modified.
  */
@@ -57,7 +57,7 @@ export function mergeEnvTemplate(
       const [, indent = '', key = '', raw = ''] = m;
       const templateValue = parseEnvText(`${key}=${raw}`)[key];
       const replacement = fill[key];
-      if (replacement !== undefined && isPlaceholder(templateValue)) {
+      if (replacement !== undefined && replacement !== templateValue) {
         written.push(key);
         return `${indent}${key}=${formatValue(replacement)}`;
       }

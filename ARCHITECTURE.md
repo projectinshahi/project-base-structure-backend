@@ -18,12 +18,14 @@
 ## Request flow
 
 ```
-request → requestId → pino-http → express.json (1 MB) → router
-        → [module router: validate → authenticate → authorize → controller → service → repository]
+request → requestId → pino-http → helmet → CORS allowlist → /health (probes)
+        → global rate limit → express.json (1 MB) → cookie-parser → /api/v1 router
+        → module route: [auth limiter | CSRF origin check] → authenticate → authorize(permission)
+          → handler(Zod schemas) → service → repository
         → notFound → errorHandler (AppError | ZodError | Prisma | body-parser → envelope)
 ```
 
-Bracketed stages arrive with Phase 3 (auth) and the feature modules.
+`authenticate` verifies the JWT and then loads the user, roles, permissions and session in one query. Revocation, deactivation and permission changes therefore apply on the next request. See [docs/AUTH.md](docs/AUTH.md).
 
 ## Layers
 
@@ -62,39 +64,49 @@ interface AppModule {
 
 ## Decisions (ADR summary)
 
-| #   | Decision                                            | Rationale                                                                                                         |
-| --- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| 1   | Prisma 7 (pinned 7.10.1) over TypeORM               | Type safety, migration workflow, Neon support. npm's `latest` tag points at an 8.0 RC, so it's pinned explicitly. |
-| 2   | Express 5                                           | Async errors propagate natively. Stable and familiar.                                                             |
-| 3   | Zod 4 for env, requests and (later) OpenAPI         | One schema language. Generated docs can't drift from validation.                                                  |
-| 4   | ESM + `NodeNext`, `.js` import suffixes, tsx in dev | Standard Node ESM. Build is plain `tsc`.                                                                          |
-| 5   | TypeScript ~6.0                                     | `typescript-eslint` / `eslint-config-next` peer-require `<6.1`, so TS 7 is not usable yet.                        |
-| 6   | Node 24 LTS                                         | Node 20 is EOL, and current helmet/vitest/msw/pg-boss need ≥22.                                                   |
-| 7   | No dotenv                                           | Node's `--env-file-if-exists` and `process.loadEnvFile` cover it. Already-set variables always win.               |
-| 8   | UUID v7 keys, snake_case DB names                   | Time-ordered (index-friendly). Readable SQL for reporting tools.                                                  |
-| 9   | Permissions declared in code, synced by seed        | Reviewable in PRs. Removing a module removes its permissions.                                                     |
-| 10  | `sslmode=verify-full` in templates                  | The `pg` driver already treats `require` as `verify-full` and warns. Explicit is clearer. Neon supports it.       |
+| #   | Decision                                                       | Rationale                                                                                                                                      |
+| --- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Prisma 7 (pinned 7.10.1) over TypeORM                          | Type safety, migration workflow, Neon support. npm's `latest` tag points at an 8.0 RC, so it's pinned explicitly.                              |
+| 2   | Express 5                                                      | Async errors propagate natively. Stable and familiar.                                                                                          |
+| 3   | Zod 4 for env, requests and (later) OpenAPI                    | One schema language. Generated docs can't drift from validation.                                                                               |
+| 4   | ESM + `NodeNext`, `.js` import suffixes, tsx in dev            | Standard Node ESM. Build is plain `tsc`.                                                                                                       |
+| 5   | TypeScript ~6.0                                                | `typescript-eslint` / `eslint-config-next` peer-require `<6.1`, so TS 7 is not usable yet.                                                     |
+| 6   | Node 24 LTS                                                    | Node 20 is EOL, and current helmet/vitest/msw/pg-boss need ≥22.                                                                                |
+| 7   | No dotenv                                                      | Node's `--env-file-if-exists` and `process.loadEnvFile` cover it. Already-set variables always win.                                            |
+| 8   | UUID v7 keys, snake_case DB names                              | Time-ordered (index-friendly). Readable SQL for reporting tools.                                                                               |
+| 9   | Permissions declared in code, synced by seed                   | Reviewable in PRs. Removing a module removes its permissions.                                                                                  |
+| 10  | `sslmode=verify-full` in templates                             | The `pg` driver already treats `require` as `verify-full` and warns. Explicit is clearer. Neon supports it.                                    |
+| 11  | Access JWT (HS256, in memory) + opaque rotating refresh cookie | Short-lived stateless access; refresh tokens are revocable and stored hashed; rotation with reuse detection and a concurrency grace window.    |
+| 12  | No roles/permissions inside the JWT                            | Loaded per request (one query), so deactivation and permission changes are immediate. The cost is one indexed query per authenticated request. |
+| 13  | Permission-based checks only                                   | Roles are data (bundles). Code references typed permission constants from `definePermissions`, never role names.                               |
+| 14  | CSRF via JSON content type + Origin allowlist + SameSite       | No CSRF token round trip is needed for the two cookie endpoints. Bearer endpoints are not CSRF-prone.                                          |
+| 15  | In-memory rate-limit store                                     | Zero infrastructure. Per instance: add a shared store when scaling horizontally (marked `ponytail:` in code).                                  |
 
-## Dependencies (Phase 2)
+## Dependencies (Phases 2–3)
 
-Versions were verified with `npm view` (version, peer ranges, engines) on 2026-12-16 before installing. `package-lock.json` pins exact versions.
+Versions were verified with `npm view` (version, peer ranges, engines) before installing: 2026-12-16 (Phase 2) and 2026-12-17 (Phase 3). The Phase 3 packages add no install scripts, and `npm audit` reports 0 vulnerabilities. `package-lock.json` pins exact versions.
 
-| Package                                                                | Version                                  | Purpose                                                             |
-| ---------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------- |
-| express                                                                | 5.3.0                                    | HTTP framework                                                      |
-| @prisma/client, @prisma/adapter-pg                                     | 7.10.1 (exact)                           | ORM runtime + `pg` driver adapter                                   |
-| pg                                                                     | 8.23.1                                   | PostgreSQL driver (adapter + safety-guard checks)                   |
-| zod                                                                    | 4.6.7                                    | Validation                                                          |
-| pino, pino-http                                                        | 10.4.0, 11.0.0                           | Structured logging with redaction                                   |
-| argon2                                                                 | 0.45.3                                   | Password hashing (argon2id). Used by the seed now, auth in Phase 3. |
-| **dev:** typescript                                                    | 6.0.3                                    | Compiler (strict)                                                   |
-| prisma                                                                 | 7.10.1 (exact)                           | CLI: generate, migrate, seed                                        |
-| tsx                                                                    | 4.23.16                                  | Run TypeScript in dev, scripts and seed                             |
-| vitest, @vitest/coverage-v8, supertest                                 | 5.1.2, 5.1.2, 7.3.2                      | Unit and HTTP tests                                                 |
-| eslint, @eslint/js, typescript-eslint, eslint-config-prettier, globals | 10.17.0, 10.0.1, 8.76.0, 10.2.0, 17.15.0 | Linting (strict type-checked)                                       |
-| prettier                                                               | 3.10.3                                   | Formatting                                                          |
-| pino-pretty                                                            | 13.2.0                                   | Readable dev logs (development only)                                |
-| @types/*                                                               | —                                        | Type definitions                                                    |
+| Package                                                                | Version                                  | Purpose                                                  |
+| ---------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------- |
+| express                                                                | 5.3.0                                    | HTTP framework                                           |
+| @prisma/client, @prisma/adapter-pg                                     | 7.10.1 (exact)                           | ORM runtime + `pg` driver adapter                        |
+| pg                                                                     | 8.23.1                                   | PostgreSQL driver (adapter + safety-guard checks)        |
+| zod                                                                    | 4.6.7                                    | Validation                                               |
+| pino, pino-http                                                        | 10.4.0, 11.0.0                           | Structured logging with redaction                        |
+| argon2                                                                 | 0.45.3                                   | Password hashing (argon2id)                              |
+| jose                                                                   | 6.3.1                                    | JWT sign/verify (zero dependencies)                      |
+| helmet                                                                 | 9.0.0                                    | Security headers                                         |
+| cors                                                                   | 2.8.6                                    | CORS allowlist with credentials                          |
+| express-rate-limit                                                     | 8.7.6                                    | Global and auth rate limiting (IETF `RateLimit` headers) |
+| cookie-parser                                                          | 1.4.7                                    | Reads the refresh-token cookie                           |
+| **dev:** typescript                                                    | 6.0.3                                    | Compiler (strict)                                        |
+| prisma                                                                 | 7.10.1 (exact)                           | CLI: generate, migrate, seed                             |
+| tsx                                                                    | 4.23.16                                  | Run TypeScript in dev, scripts and seed                  |
+| vitest, @vitest/coverage-v8, supertest                                 | 5.1.2, 5.1.2, 7.3.2                      | Unit and HTTP tests                                      |
+| eslint, @eslint/js, typescript-eslint, eslint-config-prettier, globals | 10.17.0, 10.0.1, 8.76.0, 10.2.0, 17.15.0 | Linting (strict type-checked)                            |
+| prettier                                                               | 3.10.3                                   | Formatting                                               |
+| pino-pretty                                                            | 13.2.0                                   | Readable dev logs (development only)                     |
+| @types/* (incl. @types/cors 2.8.19, @types/cookie-parser 1.4.10)       | —                                        | Type definitions                                         |
 
 ### Overrides and install-script approvals
 

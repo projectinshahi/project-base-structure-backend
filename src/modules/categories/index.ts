@@ -8,6 +8,6 @@ import { seedSampleCategories } from './category.seed.js';
 // Routes (CRUD) arrive in Phase 7.
 export const categoriesModule: AppModule = {
   name: 'categories',
-  permissions: CATEGORY_PERMISSIONS,
+  permissions: CATEGORY_PERMISSIONS.definitions,
   seedSampleData: seedSampleCategories,
 };

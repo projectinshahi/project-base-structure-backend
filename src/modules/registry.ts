@@ -1,4 +1,5 @@
 import type { AppModule, PermissionDefinition } from './module.types.js';
+import { authModule } from './auth/index.js';
 import { categoriesModule } from './categories/index.js';
 import { rbacModule } from './rbac/index.js';
 import { usersModule } from './users/index.js';
@@ -8,6 +9,7 @@ import { usersModule } from './users/index.js';
  * exporting an AppModule and append it here. To remove one: delete its line and folder.
  */
 export const modules: readonly AppModule[] = [
+  authModule,
   rbacModule,
   usersModule,
   categoriesModule, // SAMPLE MODULE — safe to remove

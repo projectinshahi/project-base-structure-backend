@@ -72,18 +72,18 @@ users ─┬─< user_roles >─── roles ───< role_permissions >──
        └─< categories   (created_by_id / updated_by_id, SET NULL)   ★ sample module
 ```
 
-| Table                            | Purpose                                                       | Key constraints / indexes                                                                        |
-| -------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `users`                          | accounts; `status` ACTIVE/INACTIVE (deactivate, don't delete) | `email` unique; `avatar_file_id` unique; (`status`, `created_at`)                                |
-| `roles`                          | named roles; `is_system` marks seed-managed roles             | `name` unique                                                                                    |
-| `permissions`                    | `resource:action` keys declared in code                       | `key` unique                                                                                     |
-| `role_permissions`, `user_roles` | many-to-many joins                                            | composite PKs; reverse-lookup index; CASCADE on both sides                                       |
-| `refresh_tokens`                 | hashed refresh tokens for rotation and reuse detection        | `token_hash` unique; `user_id`, `family_id`, `expires_at`                                        |
-| `verification_tokens`            | hashed single-use tokens                                      | `token_hash` unique; (`user_id`, `type`); `expires_at`                                           |
-| `audit_logs`                     | append-only activity/audit trail                              | (`entity_type`, `entity_id`); (`actor_id`, `created_at`); (`action`, `created_at`); `created_at` |
-| `notifications`                  | in-app notifications                                          | (`user_id`, `read_at`, `created_at`)                                                             |
-| `files`                          | metadata for uploads (bytes live in local/S3/Cloudinary)      | (`driver`, `key`) unique; (`owner_id`, `created_at`)                                             |
-| `categories`                     | ★ sample module                                               | `slug` unique; (`is_active`, `created_at`); `name`; FK indexes                                   |
+| Table                            | Purpose                                                                                                                               | Key constraints / indexes                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `users`                          | accounts; `status` ACTIVE/INACTIVE (deactivate, don't delete)                                                                         | `email` unique; `avatar_file_id` unique; (`status`, `created_at`)                                |
+| `roles`                          | named roles; `is_system` marks seed-managed roles                                                                                     | `name` unique                                                                                    |
+| `permissions`                    | `resource:action` keys declared in code                                                                                               | `key` unique                                                                                     |
+| `role_permissions`, `user_roles` | many-to-many joins                                                                                                                    | composite PKs; reverse-lookup index; CASCADE on both sides                                       |
+| `refresh_tokens`                 | hashed refresh tokens; a family (`family_id`) is one login session. Rotation, reuse detection, absolute expiry (`session_expires_at`) | `token_hash` unique; `user_id`, `family_id`, `expires_at`                                        |
+| `verification_tokens`            | hashed single-use tokens                                                                                                              | `token_hash` unique; (`user_id`, `type`); `expires_at`                                           |
+| `audit_logs`                     | append-only activity/audit trail                                                                                                      | (`entity_type`, `entity_id`); (`actor_id`, `created_at`); (`action`, `created_at`); `created_at` |
+| `notifications`                  | in-app notifications                                                                                                                  | (`user_id`, `read_at`, `created_at`)                                                             |
+| `files`                          | metadata for uploads (bytes live in local/S3/Cloudinary)                                                                              | (`driver`, `key`) unique; (`owner_id`, `created_at`)                                             |
+| `categories`                     | ★ sample module                                                                                                                       | `slug` unique; (`is_active`, `created_at`); `name`; FK indexes                                   |
 
 **Delete behavior:**
 
@@ -126,6 +126,7 @@ users ─┬─< user_roles >─── roles ───< role_permissions >──
 
 - Commit every migration.
 - Never edit a migration that has already been applied anywhere. Create a new one.
+  - **Exception, recorded here:** in Phase 3, `20261216000000_init` was regenerated offline (`prisma migrate diff --from-empty --to-schema`) to add `refresh_tokens.session_expires_at`. It had never been applied to any database. From the first Neon deployment on, this rule has no exceptions.
 - Destructive changes (dropping columns or tables) go in their own reviewed migration.
 - `prisma.config.ts` **refuses** `migrate dev`, `migrate reset` and `db push` when `NODE_ENV=production`.
 

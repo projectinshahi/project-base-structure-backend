@@ -1,0 +1,274 @@
+import type { VerificationTokenType } from '../../generated/prisma/client.js';
+import { type DbClient, prisma } from '../../infrastructure/database/prisma.js';
+import { withTransaction } from '../../infrastructure/database/transaction.js';
+import type { AuthContext } from './auth.types.js';
+
+/** All database access for authentication. No business rules here — see auth/session services. */
+
+const credentialSelect = {
+  id: true,
+  email: true,
+  name: true,
+  passwordHash: true,
+  status: true,
+  emailVerifiedAt: true,
+} as const;
+
+export function findUserByEmail(email: string, db: DbClient = prisma) {
+  return db.user.findUnique({ where: { email }, select: credentialSelect });
+}
+
+export function findUserById(id: string, db: DbClient = prisma) {
+  return db.user.findUnique({ where: { id }, select: credentialSelect });
+}
+
+/** Creates a user with the given role. Throws if the role does not exist (misconfiguration). */
+export async function createUserWithRole(
+  data: { email: string; name: string; passwordHash: string },
+  roleName: string,
+) {
+  return withTransaction(async (tx) => {
+    const role = await tx.role.findUnique({ where: { name: roleName }, select: { id: true } });
+    if (!role) {
+      throw new Error(
+        `Default role "${roleName}" does not exist. Run the seed or fix AUTH_DEFAULT_ROLE.`,
+      );
+    }
+    return tx.user.create({
+      data: { ...data, roles: { create: { roleId: role.id } } },
+      select: credentialSelect,
+    });
+  });
+}
+
+/**
+ * Loads everything `authenticate` needs in ONE round trip: the user, role names, effective
+ * permissions and whether the session (refresh-token family) is still active. Because this runs
+ * on every request, deactivation, role/permission changes and session revocation take effect
+ * immediately — no stale claims live in the access token.
+ */
+export async function loadPrincipal(
+  userId: string,
+  sessionId: string,
+  now: Date,
+  db: DbClient = prisma,
+): Promise<(Omit<AuthContext, 'sessionId'> & { sessionActive: boolean }) | null> {
+  const row = await db.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      status: true,
+      emailVerifiedAt: true,
+      roles: {
+        select: {
+          role: {
+            select: {
+              name: true,
+              permissions: { select: { permission: { select: { key: true } } } },
+            },
+          },
+        },
+      },
+      refreshTokens: {
+        where: { familyId: sessionId, revokedAt: null, expiresAt: { gt: now } },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  if (!row) return null;
+  const { roles, refreshTokens, ...user } = row;
+  const permissions = new Set(
+    roles.flatMap((r) => r.role.permissions.map((p) => p.permission.key)),
+  );
+  return {
+    userId: user.id,
+    user,
+    roles: roles.map((r) => r.role.name),
+    permissions,
+    sessionActive: refreshTokens.length > 0,
+  };
+}
+
+export function updateLastLogin(userId: string, now: Date) {
+  return prisma.user.update({
+    where: { id: userId },
+    data: { lastLoginAt: now },
+    select: { id: true },
+  });
+}
+
+// ───────────────────────────── refresh tokens ─────────────────────────────
+
+export interface NewRefreshToken {
+  id: string;
+  userId: string;
+  familyId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  sessionExpiresAt: Date;
+  ip?: string | undefined;
+  userAgent?: string | undefined;
+}
+
+function refreshData(t: NewRefreshToken) {
+  return { ...t, ip: t.ip ?? null, userAgent: t.userAgent?.slice(0, 500) ?? null };
+}
+
+export function createRefreshToken(token: NewRefreshToken, db: DbClient = prisma) {
+  return db.refreshToken.create({ data: refreshData(token), select: { id: true } });
+}
+
+export function findRefreshTokenByHash(tokenHash: string) {
+  return prisma.refreshToken.findUnique({
+    where: { tokenHash },
+    select: {
+      id: true,
+      userId: true,
+      familyId: true,
+      expiresAt: true,
+      sessionExpiresAt: true,
+      revokedAt: true,
+      revokedReason: true,
+      user: { select: { status: true } },
+    },
+  });
+}
+
+/**
+ * Atomically replaces token `oldId` with `next`. Returns false when another request already
+ * rotated/revoked `oldId` (the conditional update matched nothing) — the caller then treats it
+ * as a concurrent refresh, never as two successful rotations.
+ */
+export function rotateRefreshToken(oldId: string, next: NewRefreshToken, now: Date) {
+  return withTransaction(async (tx) => {
+    const claimed = await tx.refreshToken.updateMany({
+      where: { id: oldId, revokedAt: null },
+      data: { revokedAt: now, revokedReason: 'rotated', replacedById: next.id },
+    });
+    if (claimed.count !== 1) return false;
+    await tx.refreshToken.create({ data: refreshData(next) });
+    return true;
+  });
+}
+
+export async function hasActiveTokenInFamily(familyId: string, now: Date) {
+  const count = await prisma.refreshToken.count({
+    where: { familyId, revokedAt: null, expiresAt: { gt: now } },
+  });
+  return count > 0;
+}
+
+export function revokeFamily(familyId: string, reason: string, now: Date, db: DbClient = prisma) {
+  return db.refreshToken.updateMany({
+    where: { familyId, revokedAt: null },
+    data: { revokedAt: now, revokedReason: reason },
+  });
+}
+
+export function revokeAllUserSessions(
+  userId: string,
+  reason: string,
+  now: Date,
+  db: DbClient = prisma,
+) {
+  return db.refreshToken.updateMany({
+    where: { userId, revokedAt: null },
+    data: { revokedAt: now, revokedReason: reason },
+  });
+}
+
+// ─────────────────────────── single-use tokens ───────────────────────────
+
+export function invalidateVerificationTokens(
+  userId: string,
+  type: VerificationTokenType,
+  now: Date,
+  db: DbClient = prisma,
+) {
+  return db.verificationToken.updateMany({
+    where: { userId, type, usedAt: null },
+    data: { usedAt: now },
+  });
+}
+
+/** Replaces any outstanding token of this type with a new one. */
+export function issueVerificationToken(data: {
+  userId: string;
+  type: VerificationTokenType;
+  tokenHash: string;
+  expiresAt: Date;
+  now: Date;
+}) {
+  const { now, ...token } = data;
+  return withTransaction(async (tx) => {
+    await invalidateVerificationTokens(token.userId, token.type, now, tx);
+    await tx.verificationToken.create({ data: token, select: { id: true } });
+  });
+}
+
+export function findVerificationToken(tokenHash: string, type: VerificationTokenType) {
+  return prisma.verificationToken.findFirst({
+    where: { tokenHash, type },
+    select: {
+      id: true,
+      userId: true,
+      expiresAt: true,
+      usedAt: true,
+      user: { select: { status: true, emailVerifiedAt: true } },
+    },
+  });
+}
+
+/** Marks a token used only if it is still unused. False means it was already consumed. */
+async function consumeToken(id: string, now: Date, db: DbClient) {
+  const result = await db.verificationToken.updateMany({
+    where: { id, usedAt: null },
+    data: { usedAt: now },
+  });
+  return result.count === 1;
+}
+
+/**
+ * Password reset, atomically: consume the token, set the new hash, revoke every session,
+ * invalidate other outstanding reset tokens, and mark the email verified (the reset link
+ * proved inbox ownership).
+ */
+export function completePasswordReset(
+  tokenId: string,
+  userId: string,
+  passwordHash: string,
+  now: Date,
+) {
+  return withTransaction(async (tx) => {
+    if (!(await consumeToken(tokenId, now, tx))) return false;
+    await tx.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: now } });
+    await tx.user.updateMany({
+      where: { id: userId, emailVerifiedAt: null },
+      data: { emailVerifiedAt: now },
+    });
+    await revokeAllUserSessions(userId, 'password_reset', now, tx);
+    await invalidateVerificationTokens(userId, 'PASSWORD_RESET', now, tx);
+    return true;
+  });
+}
+
+export function completeEmailVerification(tokenId: string, userId: string, now: Date) {
+  return withTransaction(async (tx) => {
+    if (!(await consumeToken(tokenId, now, tx))) return false;
+    await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: now } });
+    await invalidateVerificationTokens(userId, 'EMAIL_VERIFICATION', now, tx);
+    return true;
+  });
+}
+
+/** Sets a new password and revokes every session of the user. */
+export function changePassword(userId: string, passwordHash: string, now: Date) {
+  return withTransaction(async (tx) => {
+    await tx.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: now } });
+    await revokeAllUserSessions(userId, 'password_changed', now, tx);
+    await invalidateVerificationTokens(userId, 'PASSWORD_RESET', now, tx);
+  });
+}

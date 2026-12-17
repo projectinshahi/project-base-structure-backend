@@ -11,7 +11,17 @@ export function toAppError(err: unknown): AppError {
 
   if (err instanceof ZodError) {
     return AppError.validation(
-      err.issues.map((i) => ({ field: i.path.join('.') || undefined, message: i.message })),
+      err.issues.flatMap((i) => {
+        const prefix = i.path.join('.');
+        // Strict objects: report each unknown key as its own field.
+        if (i.code === 'unrecognized_keys') {
+          return i.keys.map((key) => ({
+            field: prefix ? `${prefix}.${key}` : key,
+            message: 'Unknown field',
+          }));
+        }
+        return [{ field: prefix || undefined, message: i.message }];
+      }),
     );
   }
 
@@ -30,6 +40,10 @@ export function toAppError(err: unknown): AppError {
         return AppError.notFound('Record');
       case 'P2003':
         return AppError.conflict('Operation violates a related-record constraint');
+      case 'P1001': // database unreachable
+      case 'P1002': // database timed out
+      case 'P2024': // connection pool timeout
+        return AppError.serviceUnavailable();
     }
   }
 
