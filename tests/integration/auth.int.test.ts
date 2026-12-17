@@ -3,12 +3,12 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { hashToken } from '../../src/core/security/tokens.js';
 import { prisma } from '../../src/infrastructure/database/prisma.js';
-import { sendMail } from '../../src/infrastructure/mail/mail.service.js';
+import { queueMail } from '../../src/infrastructure/mail/mail.service.js';
 
 // Real database (TEST environment). Only the outbound mail transport is captured so the test
 // can read the links a user would receive.
 vi.mock('../../src/infrastructure/mail/mail.service.js', () => ({
-  sendMail: vi.fn(() => Promise.resolve()),
+  queueMail: vi.fn(() => Promise.resolve()),
 }));
 
 const app = createApp();
@@ -19,7 +19,7 @@ const uniqueEmail = () => `user${Date.now().toString()}-${(counter++).toString()
 
 const lastToken = (to: string) => {
   const mail = vi
-    .mocked(sendMail)
+    .mocked(queueMail)
     .mock.calls.map(([m]) => m)
     .filter((m) => m.to === to)
     .at(-1);
@@ -57,7 +57,7 @@ async function registerAndLogin(email = uniqueEmail()) {
 }
 
 beforeEach(() => {
-  vi.mocked(sendMail).mockClear();
+  vi.mocked(queueMail).mockClear();
 });
 afterAll(() => prisma.$disconnect());
 
@@ -233,6 +233,6 @@ describe('auth (integration — requires TEST database)', () => {
       .post('/api/v1/auth/forgot-password')
       .send({ email: uniqueEmail() });
     expect(res.status).toBe(202);
-    expect(sendMail).not.toHaveBeenCalled();
+    expect(queueMail).not.toHaveBeenCalled();
   });
 });

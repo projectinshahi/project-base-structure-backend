@@ -199,22 +199,32 @@ model Notification {
 
 /// Metadata for uploaded files. Bytes live in the configured storage driver (local | s3 | cloudinary).
 model File {
-  id           String   @id @default(uuid(7)) @db.Uuid
-  ownerId      String?  @map("owner_id") @db.Uuid
+  id           String    @id @default(uuid(7)) @db.Uuid
+  ownerId      String?   @map("owner_id") @db.Uuid
   /// Storage driver that holds the bytes, e.g. "local", "s3", "cloudinary".
   driver       String
   /// Driver-specific object key / public id. Unique per driver.
   key          String
-  originalName String   @map("original_name")
-  mimeType     String   @map("mime_type")
+  originalName String    @map("original_name")
+  mimeType     String    @map("mime_type")
   size         Int
-  createdAt    DateTime @default(now()) @map("created_at")
+  /// Public files (e.g. avatars) can be downloaded without authentication.
+  isPublic     Boolean   @default(false) @map("is_public")
+  /// Set when the file is attached to something (avatar, record). Unattached uploads older than
+  /// FILE_ORPHAN_TTL are removed by the cleanup job.
+  attachedAt   DateTime? @map("attached_at")
+  /// Set when deletion from storage is pending (failed and will be retried by the cleanup job).
+  deletedAt    DateTime? @map("deleted_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at")
 
   owner        User? @relation("FileOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   avatarOfUser User? @relation("UserAvatar")
 
   @@unique([driver, key])
   @@index([ownerId, createdAt])
+  @@index([attachedAt, createdAt])
+  @@index([deletedAt])
   @@map("files")
 }
 

@@ -4,9 +4,9 @@ import { hashPassword, verifyPassword } from '../../core/security/password.js';
 import { generateOpaqueToken, hashToken } from '../../core/security/tokens.js';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import { logger } from '../../infrastructure/logger/logger.js';
-import { type MailMessage, sendMail } from '../../infrastructure/mail/mail.service.js';
+import { type MailMessage, queueMail } from '../../infrastructure/mail/mail.service.js';
+import * as emails from '../../infrastructure/mail/templates.js';
 import { recordAudit, type RequestContext } from '../audit/audit.service.js';
-import * as emails from './auth.emails.js';
 import * as repo from './auth.repository.js';
 import type {
   ChangePasswordInput,
@@ -31,10 +31,10 @@ import { signAccessToken } from './token.service.js';
 let dummyHashPromise: Promise<string> | undefined;
 const dummyHash = () => (dummyHashPromise ??= hashPassword('timing-equalizer-not-a-real-password'));
 
-/** Fire-and-forget mail: delivery time/failure must not change the HTTP response. */
+/** Queued mail: delivery time/failure must not change the HTTP response. */
 function deliver(message: MailMessage) {
-  sendMail(message).catch((err: unknown) => {
-    logger.error({ err, subject: message.subject }, 'Failed to send email');
+  queueMail(message).catch((err: unknown) => {
+    logger.error({ err, subject: message.subject }, 'Failed to queue email');
   });
 }
 
@@ -100,7 +100,8 @@ export async function register(input: RegisterInput, ctx: RequestContext): Promi
     entityId: user.id,
     context: ctx,
   });
-  if (config.auth.emailVerification !== 'off') await sendVerification(user);
+  if (config.auth.emailVerification === 'off') deliver(emails.welcomeEmail(user));
+  else await sendVerification(user);
 }
 
 // ───────────────────────────── sessions ─────────────────────────────

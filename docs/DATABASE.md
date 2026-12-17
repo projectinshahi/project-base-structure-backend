@@ -72,18 +72,18 @@ users ─┬─< user_roles >─── roles ───< role_permissions >──
        └─< categories   (created_by_id / updated_by_id, SET NULL)   ★ sample module
 ```
 
-| Table                            | Purpose                                                                                                                               | Key constraints / indexes                                                                        |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `users`                          | accounts; `status` ACTIVE/INACTIVE (deactivate, don't delete)                                                                         | `email` unique; `avatar_file_id` unique; (`status`, `created_at`)                                |
-| `roles`                          | named roles; `is_system` marks seed-managed roles                                                                                     | `name` unique                                                                                    |
-| `permissions`                    | `resource:action` keys declared in code                                                                                               | `key` unique                                                                                     |
-| `role_permissions`, `user_roles` | many-to-many joins                                                                                                                    | composite PKs; reverse-lookup index; CASCADE on both sides                                       |
-| `refresh_tokens`                 | hashed refresh tokens; a family (`family_id`) is one login session. Rotation, reuse detection, absolute expiry (`session_expires_at`) | `token_hash` unique; `user_id`, `family_id`, `expires_at`                                        |
-| `verification_tokens`            | hashed single-use tokens                                                                                                              | `token_hash` unique; (`user_id`, `type`); `expires_at`                                           |
-| `audit_logs`                     | append-only activity/audit trail                                                                                                      | (`entity_type`, `entity_id`); (`actor_id`, `created_at`); (`action`, `created_at`); `created_at` |
-| `notifications`                  | in-app notifications                                                                                                                  | (`user_id`, `read_at`, `created_at`)                                                             |
-| `files`                          | metadata for uploads (bytes live in local/S3/Cloudinary)                                                                              | (`driver`, `key`) unique; (`owner_id`, `created_at`)                                             |
-| `categories`                     | ★ sample module                                                                                                                       | `slug` unique; (`is_active`, `created_at`); `name`; FK indexes                                   |
+| Table                            | Purpose                                                                                                                                               | Key constraints / indexes                                                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `users`                          | accounts; `status` ACTIVE/INACTIVE (deactivate, don't delete)                                                                                         | `email` unique; `avatar_file_id` unique; (`status`, `created_at`)                                 |
+| `roles`                          | named roles; `is_system` marks seed-managed roles                                                                                                     | `name` unique                                                                                     |
+| `permissions`                    | `resource:action` keys declared in code                                                                                                               | `key` unique                                                                                      |
+| `role_permissions`, `user_roles` | many-to-many joins                                                                                                                                    | composite PKs; reverse-lookup index; CASCADE on both sides                                        |
+| `refresh_tokens`                 | hashed refresh tokens; a family (`family_id`) is one login session. Rotation, reuse detection, absolute expiry (`session_expires_at`)                 | `token_hash` unique; `user_id`, `family_id`, `expires_at`                                         |
+| `verification_tokens`            | hashed single-use tokens                                                                                                                              | `token_hash` unique; (`user_id`, `type`); `expires_at`                                            |
+| `audit_logs`                     | append-only activity/audit trail                                                                                                                      | (`entity_type`, `entity_id`); (`actor_id`, `created_at`); (`action`, `created_at`); `created_at`  |
+| `notifications`                  | in-app notifications                                                                                                                                  | (`user_id`, `read_at`, `created_at`)                                                              |
+| `files`                          | metadata for uploads (bytes live in local/S3/Cloudinary); `is_public`, `attached_at` (null = pending upload), `deleted_at` (storage deletion pending) | (`driver`, `key`) unique; (`owner_id`, `created_at`); (`attached_at`, `created_at`); `deleted_at` |
+| `categories`                     | ★ sample module                                                                                                                                       | `slug` unique; (`is_active`, `created_at`); `name`; FK indexes                                    |
 
 **Delete behavior:**
 
@@ -137,7 +137,15 @@ npx prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script \
   -o prisma/migrations/20261216000000_init/migration.sql
 ```
 
-It creates 11 tables, 2 enums, 26 indexes and 12 foreign keys. It has **not yet been applied to a real database**. That happens with `npm run db:migrate:deploy` once a database is connected.
+It creates 11 tables, 2 enums, 26 indexes and 12 foreign keys.
+
+**`20261217000000_files_lifecycle`** (Phase 4) adds `files.is_public`, `attached_at`, `deleted_at`, `updated_at` and two indexes. It was also generated offline, as a diff from the previous schema:
+
+```bash
+npx prisma migrate diff --from-schema <previous schema.prisma> --to-schema prisma/schema.prisma --script
+```
+
+Neither migration has **been applied to a real database yet**. That happens with `npm run db:migrate:deploy` once a database is connected. With `JOBS_DRIVER=pgboss`, pg-boss creates and migrates its own `pgboss` schema on first start (not managed by Prisma).
 
 **Verify migrations match the schema** (needs a shadow DB):
 

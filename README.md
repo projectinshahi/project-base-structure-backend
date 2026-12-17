@@ -4,7 +4,7 @@ Reusable, production-oriented REST API foundation: **Node.js 24 · Express 5 · 
 
 Clone it, run `npm run setup`, connect a database, and start building features. Project-specific values live in environment variables. Nothing in the code is tied to one company or client.
 
-> **Status:** foundation, database architecture, authentication, authorization and HTTP security are in place. User/role management endpoints, shared services (mail, storage, jobs, notifications), Swagger and the Category CRUD come in later phases.
+> **Status:** foundation, database architecture, authentication, authorization, HTTP security, user/role management and the shared services (files, mail, notifications, audit logs, background jobs, OpenAPI/Swagger) are in place. The Category CRUD sample comes in Phase 7. Database-backed verification is pending until a Neon database is connected (see TASKS.md).
 
 ## Contents
 
@@ -70,6 +70,7 @@ Running without a database? Everything except migrations, seeding, readiness and
 | `db:seed` / `db:seed:prod`                                | Idempotent seed (TypeScript / compiled)                                                                                                                                                                                  |
 | `db:test:reset`                                           | **Guarded** reset of the test database (5 safety layers)                                                                                                                                                                 |
 | `db:studio`                                               | Prisma Studio                                                                                                                                                                                                            |
+| `openapi:export` / `openapi:check`                        | Write `openapi/openapi.json` (no database or server needed) / fail if it is out of date                                                                                                                                  |
 
 ## Project structure
 
@@ -79,24 +80,35 @@ src/
 ├── app.ts                     createApp(): Express app without listen (used by tests)
 ├── config/                    env.ts (Zod validation) → index.ts (typed `config`, the only config import)
 ├── core/                      project-agnostic HTTP building blocks
-│   ├── http/                  AppError + error codes, response envelope helpers
+│   ├── http/                  AppError + error codes, envelopes, list-query (paging/search/sort/filters), request context
 │   ├── http/handler.ts        typed Zod validation wrapper for routes
+│   ├── openapi/               OpenAPI 3.1 builder (Zod → JSON Schema)
 │   ├── middleware/            request-id, error-handler, not-found, security (helmet, CORS, rate limits, CSRF)
 │   ├── security/              password hashing (argon2id), opaque tokens
 │   └── utils/
 ├── infrastructure/            adapters to the outside world
 │   ├── database/              prisma client, transactions, health check, destructive-op safety guard
+│   ├── jobs/                  defineJob / defineSchedule (inline or pg-boss)
 │   ├── logger/                pino with redaction
-│   └── mail/                  sendMail() (console driver; SMTP in Phase 4)
+│   ├── mail/                  queueMail/sendMail (log | smtp | mailpit) + branded templates
+│   ├── rate-limit/            rate-limit store extension point
+│   └── storage/               local | s3 | cloudinary drivers, content-type detection
 ├── modules/                   features; registered in modules/registry.ts
 │   ├── module.types.ts        AppModule contract (router + permissions + sample seed)
+│   ├── shared/route.ts        route(): one spec → route + auth + validation + OpenAPI
 │   ├── auth/                  sessions, passwords, email verification, authenticate/authorize
-│   ├── audit/                 recordAudit()
-│   ├── health/  rbac/  users/
+│   ├── users/                 user administration + own profile/avatar
+│   ├── rbac/                  roles & permissions API, escalation guards
+│   ├── files/                 uploads, downloads, file lifecycle + cleanup
+│   ├── notifications/         in-app notifications, notify()
+│   ├── audit/                 recordAudit() + audit-log API
+│   ├── health/
 │   └── categories/            ★ sample module (removable)
+├── openapi.ts                 assembles the API document from every module
 └── generated/prisma/          Prisma client (generated, git-ignored)
+openapi/openapi.json           exported OpenAPI document (committed; frontend types are generated from it)
 prisma/                        schema.prisma + migrations/
-scripts/                       setup.ts, db-test-reset.ts
+scripts/                       setup.ts, db-test-reset.ts, openapi-export.ts
 tests/integration/             DB-backed tests (+ guarded global setup)
 ```
 
@@ -115,14 +127,17 @@ See [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Error:** `{ "success": false, "error": { code, message, details? }, "requestId" }`. Error codes are listed in `src/core/http/app-error.ts`.
 - Every response carries an `X-Request-ID` header, which also appears in the logs.
 - **Auth:** `Authorization: Bearer <accessToken>`. The refresh token lives only in an httpOnly cookie. Endpoints, flows and RBAC usage are in [docs/AUTH.md](docs/AUTH.md).
+- **Lists:** `page`, `pageSize` (≤ 100), `q`, `sort` (`field` / `-field`), `createdFrom`/`createdTo` and per-endpoint filters. Unknown query parameters → `400`.
+- **Docs:** Swagger UI at `/api/docs` (outside production by default); every endpoint in [docs/API.md](docs/API.md).
 
 ## Testing
 
 - `npm test` runs DB-free unit tests:
   - config validation, error mapping, envelopes, health, the safety guard, setup merge logic and the module registry;
-  - auth: token, session rotation and reuse, flows and flags, HTTP-level security, RBAC guards.
+  - auth: token, session rotation and reuse, flows and flags, HTTP-level security, RBAC guards;
+  - services: list queries, content-type detection, storage drivers (temp directory; fake `fetch` for S3/Cloudinary — no network), jobs (retries/backoff), mail templates and log driver, audit sanitizer, users/files services, HTTP-level enforcement for every new endpoint, OpenAPI completeness and freshness.
 
-  Only the database repository, mail and audit are mocked, and only in isolated unit tests.
+  Only repositories, Prisma, mail transport, audit writer and provider HTTP calls are mocked, and only in isolated unit tests.
 
 - `npm run test:integration` needs a **separate** test database. Copy `.env.test.example` to `.env.test` (or run `npm run setup -- --test`), set its URL, then deliberately set `TEST_DATABASE_RESET_ALLOWED=true`. The suite resets that database on every run, behind the guard described in [docs/DATABASE.md](docs/DATABASE.md#test-database-and-safety-guard).
 
@@ -132,3 +147,5 @@ See [ARCHITECTURE.md](ARCHITECTURE.md).
 - [docs/DATABASE.md](docs/DATABASE.md): connection, schema, migrations, seeding, test DB guard
 - [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md): every environment variable
 - [docs/AUTH.md](docs/AUTH.md): auth endpoints, token/session lifecycle, RBAC usage, security measures
+- [docs/API.md](docs/API.md): every endpoint, permissions, status codes, OpenAPI export
+- [docs/SERVICES.md](docs/SERVICES.md): reusable services (route(), list queries, files, mail, notifications, audit, jobs, rate-limit store) with examples

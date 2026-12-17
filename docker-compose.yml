@@ -1,0 +1,14 @@
+# OPTIONAL — local Mailpit only (SMTP catcher for development). Never required.
+# The database is Neon; no database service is defined here on purpose.
+#
+#   docker compose up -d mailpit        then set MAIL_DRIVER=mailpit in .env
+#   UI: http://localhost:8025           SMTP: 127.0.0.1:1025
+#
+# Without Docker: `brew install mailpit && mailpit`, or keep MAIL_DRIVER=log.
+services:
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+    restart: unless-stopped

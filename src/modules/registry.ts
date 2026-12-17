@@ -1,6 +1,9 @@
 import type { AppModule, PermissionDefinition } from './module.types.js';
+import { auditModule } from './audit/index.js';
 import { authModule } from './auth/index.js';
 import { categoriesModule } from './categories/index.js';
+import { filesModule } from './files/index.js';
+import { notificationsModule } from './notifications/index.js';
 import { rbacModule } from './rbac/index.js';
 import { usersModule } from './users/index.js';
 
@@ -12,6 +15,9 @@ export const modules: readonly AppModule[] = [
   authModule,
   rbacModule,
   usersModule,
+  filesModule,
+  notificationsModule,
+  auditModule,
   categoriesModule, // SAMPLE MODULE — safe to remove
 ];
 

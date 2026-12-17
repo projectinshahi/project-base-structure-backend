@@ -47,6 +47,15 @@ export function toAppError(err: unknown): AppError {
     }
   }
 
+  // Multipart upload limits (multer): file too large → 413, anything else malformed → 400.
+  if (err instanceof Error && err.name === 'MulterError') {
+    const { code, field } = err as Error & { code?: string; field?: string };
+    if (code === 'LIMIT_FILE_SIZE') {
+      return new AppError(413, ErrorCode.PAYLOAD_TOO_LARGE, 'File is too large');
+    }
+    return AppError.badRequest(err.message, field ? [{ field, message: err.message }] : undefined);
+  }
+
   // body-parser / express errors carry `type` and `status`.
   if (typeof err === 'object' && err !== null && 'type' in err) {
     const type = (err as { type?: string }).type;

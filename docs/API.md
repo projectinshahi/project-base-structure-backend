@@ -1,0 +1,128 @@
+# API reference
+
+The authoritative, machine-readable contract is **`openapi/openapi.json`** (OpenAPI 3.1). It is generated from the same Zod schemas and route specs that validate and authorize requests.
+
+| Where                        | What                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| `GET /api/docs`              | Swagger UI (when `API_DOCS_ENABLED`; default on outside production, off in production) |
+| `GET /api/docs/openapi.json` | The document served by the running API                                                 |
+| `npm run openapi:export`     | Writes `openapi/openapi.json` **without a database or a running server**               |
+| `npm run openapi:check`      | Exits 1 when the committed file is out of date (for CI). A unit test checks the same.  |
+
+Frontend types (Phase 6): `npx openapi-typescript ../company-backend-starter/openapi/openapi.json -o src/api/schema.d.ts`. Named schemas (`User`, `CurrentUser`, `AuthToken`, `File`, `Notification`, `AuditLog`, `Role`, `Permission`, `ErrorResponse`, `PaginationMeta`) become named types.
+
+## Conventions
+
+- Base path `/api/v1`; probes at `/health` and `/health/ready`.
+- Success `{ success: true, data }`; lists add `meta: { page, pageSize, totalItems, totalPages }`.
+- Errors `{ success: false, error: { code, message, details? }, requestId }`. `details` lists field errors for `VALIDATION_ERROR`.
+- `Authorization: Bearer <accessToken>` for protected endpoints; cookie endpoints are described in [AUTH.md](AUTH.md).
+- Unknown body fields and unknown query parameters are rejected (`400`).
+- File URLs (`url`, `avatarUrl`) are paths relative to the API origin.
+
+| Status | Code                                | When                                                              |
+| ------ | ----------------------------------- | ----------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`                  | invalid body, query or path parameter                             |
+| 401    | `UNAUTHENTICATED` / `TOKEN_EXPIRED` | missing, invalid or expired token; session revoked                |
+| 403    | `FORBIDDEN`                         | missing permission or a protection rule (self-change, escalation) |
+| 404    | `NOT_FOUND`                         | missing — or not visible to you                                   |
+| 409    | `CONFLICT`                          | duplicate email; last active administrator                        |
+| 413    | `PAYLOAD_TOO_LARGE`                 | file or body too large                                            |
+| 415    | `UNSUPPORTED_MEDIA_TYPE`            | file type not allowed (by content); not multipart / not JSON      |
+| 429    | `RATE_LIMITED`                      | rate limit exceeded                                               |
+| 503    | `SERVICE_UNAVAILABLE`               | database or storage unavailable                                   |
+
+## Endpoints
+
+Permission column: `—` = any signed-in user; `public` = no token.
+
+### Health
+
+| Method | Path            | Auth   | Purpose                        |
+| ------ | --------------- | ------ | ------------------------------ |
+| GET    | `/health`       | public | liveness                       |
+| GET    | `/health/ready` | public | readiness (database reachable) |
+
+### Auth (`/api/v1/auth`) — details in [AUTH.md](AUTH.md)
+
+| Method | Path                   | Auth           | Purpose                                  |
+| ------ | ---------------------- | -------------- | ---------------------------------------- |
+| POST   | `/register`            | public         | self-registration (if enabled)           |
+| POST   | `/login`               | public         | sign in                                  |
+| POST   | `/refresh`             | refresh cookie | rotate session, new access token         |
+| POST   | `/logout`              | refresh cookie | end this session                         |
+| POST   | `/logout-all`          | bearer         | end every session                        |
+| GET    | `/me`                  | bearer         | current user with roles and permissions  |
+| POST   | `/forgot-password`     | public         | request a reset email                    |
+| POST   | `/reset-password`      | public         | set a password with a reset/invite token |
+| POST   | `/change-password`     | bearer         | change own password                      |
+| POST   | `/verify-email`        | public         | verify email with a token                |
+| POST   | `/resend-verification` | public         | resend verification email                |
+
+### Users (`/api/v1/users`)
+
+| Method | Path                  | Permission             | Purpose                                                                                                  |
+| ------ | --------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| GET    | `/`                   | `users:read`           | list; `q`, `status`, `role`, `verified`, date range; sort by `name`, `email`, `createdAt`, `lastLoginAt` |
+| POST   | `/`                   | `users:create`         | create; invitation email when no password; `roleIds` also needs `users:assign-roles`                     |
+| GET    | `/:id`                | `users:read`           | details                                                                                                  |
+| PATCH  | `/:id`                | `users:update`         | name/email (a new email becomes unverified)                                                              |
+| PATCH  | `/:id/status`         | `users:update-status`  | activate/deactivate (deactivation ends every session)                                                    |
+| PUT    | `/:id/roles`          | `users:assign-roles`   | replace roles (escalation guard)                                                                         |
+| POST   | `/:id/password-reset` | `users:reset-password` | email the user a reset link                                                                              |
+| PATCH  | `/me`                 | —                      | update own name                                                                                          |
+| PUT    | `/me/avatar`          | —                      | upload/replace own avatar (multipart `file`, images only)                                                |
+| DELETE | `/me/avatar`          | —                      | remove own avatar                                                                                        |
+
+Protection rules on every administrative user action:
+
+1. the route permission;
+2. not on yourself (status, roles, admin reset; use `/me` and `/auth/change-password`);
+3. not on a user holding permissions you lack;
+4. roles you grant may only contain permissions you hold;
+5. the last **active** administrator can't be deactivated or lose the `admin` role — enforced in a transaction that locks the admin role row, so two concurrent requests can't both succeed.
+
+### Roles and permissions (`/api/v1`)
+
+| Method | Path           | Permission   | Purpose                                |
+| ------ | -------------- | ------------ | -------------------------------------- |
+| GET    | `/roles`       | `roles:read` | roles with permissions and user counts |
+| GET    | `/roles/:id`   | `roles:read` | one role                               |
+| GET    | `/permissions` | `roles:read` | every permission                       |
+
+Roles are assigned through `PUT /users/:id/roles`. Creating or editing roles is not part of the starter.
+
+### Files (`/api/v1/files`)
+
+| Method | Path           | Permission                      | Purpose                                                  |
+| ------ | -------------- | ------------------------------- | -------------------------------------------------------- |
+| POST   | `/`            | `files:upload`                  | upload one or more (`files` parts)                       |
+| GET    | `/`            | `files:upload`                  | own files (`files:manage`: everyone's, `ownerId` filter) |
+| GET    | `/:id`         | owner / `files:manage` / public | metadata                                                 |
+| GET    | `/:id/content` | owner / `files:manage` / public | bytes (local) or `302` to the provider                   |
+| PUT    | `/:id/content` | owner / `files:manage`          | replace content, same id                                 |
+| DELETE | `/:id`         | owner / `files:manage`          | delete                                                   |
+
+### Notifications (`/api/v1/notifications`)
+
+| Method | Path            | Auth | Purpose                                         |
+| ------ | --------------- | ---- | ----------------------------------------------- |
+| GET    | `/`             | —    | own notifications; `unread`, `type`, date range |
+| GET    | `/unread-count` | —    | unread count                                    |
+| PATCH  | `/:id/read`     | —    | mark one read (others' ids → 404)               |
+| POST   | `/read-all`     | —    | mark all read                                   |
+
+### Audit logs (`/api/v1/audit-logs`)
+
+| Method | Path | Permission   | Purpose                                                                             |
+| ------ | ---- | ------------ | ----------------------------------------------------------------------------------- |
+| GET    | `/`  | `audit:read` | `actorId`, `action` (exact or `prefix.`), `entityType`, `entityId`, `q`, date range |
+
+## Default permissions
+
+| Permission                                            | `admin` | `user` |
+| ----------------------------------------------------- | ------- | ------ |
+| `users:*`, `roles:read`, `files:manage`, `audit:read` | ✓       |        |
+| `files:upload`, `categories:read`                     | ✓       | ✓      |
+
+`admin` always receives every permission. Defaults are applied by `npm run db:seed`.

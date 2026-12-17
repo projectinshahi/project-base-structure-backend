@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../../config/index.js';
 import { hashPassword, verifyPassword } from '../../core/security/password.js';
 import { hashToken } from '../../core/security/tokens.js';
-import { sendMail } from '../../infrastructure/mail/mail.service.js';
+import { queueMail } from '../../infrastructure/mail/mail.service.js';
 import * as repo from './auth.repository.js';
 import * as auth from './auth.service.js';
 import { verifyAccessToken } from './token.service.js';
@@ -12,7 +12,7 @@ import { verifyAccessToken } from './token.service.js';
 vi.mock('./auth.repository.js');
 vi.mock('../audit/audit.service.js');
 vi.mock('../../infrastructure/mail/mail.service.js', () => ({
-  sendMail: vi.fn(() => Promise.resolve()),
+  queueMail: vi.fn(() => Promise.resolve()),
 }));
 
 type MutableAuth = { -readonly [K in keyof typeof config.auth]: (typeof config.auth)[K] };
@@ -43,13 +43,14 @@ const principal = (sessionActive = true) => ({
     name: 'Ada',
     status: 'ACTIVE' as const,
     emailVerifiedAt: null,
+    avatarFileId: null,
   },
   roles: ['user'],
   permissions: new Set(['categories:read']),
   sessionActive,
 });
 
-const sentMails = () => vi.mocked(sendMail).mock.calls.map(([m]) => m);
+const sentMails = () => vi.mocked(queueMail).mock.calls.map(([m]) => m);
 const tokenFromLastMail = () => /token=([A-Za-z0-9_-]+)/.exec(sentMails().at(-1)?.text ?? '')?.[1];
 
 beforeEach(() => {
@@ -93,13 +94,15 @@ describe('register', () => {
     expect(issued?.tokenHash).toBe(hashToken(tokenFromLastMail() ?? ''));
   });
 
-  it('sends no verification email when AUTH_EMAIL_VERIFICATION=off', async () => {
+  it('AUTH_EMAIL_VERIFICATION=off: no verification token, only a welcome email without a link token', async () => {
     authConfig.emailVerification = 'off';
     vi.mocked(repo.findUserByEmail).mockResolvedValue(null);
     vi.mocked(repo.createUserWithRole).mockResolvedValue(dbUser());
     await auth.register(input, ctx);
     expect(repo.issueVerificationToken).not.toHaveBeenCalled();
-    expect(sendMail).not.toHaveBeenCalled();
+    expect(sentMails()).toHaveLength(1);
+    expect(sentMails()[0]?.subject).toMatch(/welcome/i);
+    expect(sentMails()[0]?.text).not.toMatch(/token=/);
   });
 
   it('existing email: same result, nothing created, the real owner is notified (no enumeration)', async () => {
@@ -235,7 +238,7 @@ describe('password reset', () => {
     vi.mocked(repo.findUserByEmail).mockResolvedValue(user);
     await expect(auth.forgotPassword('ada@example.com', ctx)).resolves.toBeUndefined();
     expect(repo.issueVerificationToken).not.toHaveBeenCalled();
-    expect(sendMail).not.toHaveBeenCalled();
+    expect(queueMail).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -349,11 +352,11 @@ describe('email verification', () => {
     await expect(auth.resendVerification('ada@example.com')).resolves.toBeUndefined();
     vi.mocked(repo.findUserByEmail).mockResolvedValue(null);
     await expect(auth.resendVerification('x@example.com')).resolves.toBeUndefined();
-    expect(sendMail).not.toHaveBeenCalled();
+    expect(queueMail).not.toHaveBeenCalled();
 
     vi.mocked(repo.findUserByEmail).mockResolvedValue(dbUser({ emailVerifiedAt: null }));
     await auth.resendVerification('ada@example.com');
-    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(queueMail).toHaveBeenCalledTimes(1);
   });
 });
 

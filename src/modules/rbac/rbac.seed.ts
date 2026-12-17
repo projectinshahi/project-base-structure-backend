@@ -2,6 +2,12 @@ import type { PrismaClient } from '../../generated/prisma/client.js';
 import type { Logger } from '../../infrastructure/logger/logger.js';
 import type { PermissionDefinition, SystemRoleName } from '../module.types.js';
 
+/**
+ * The system administrator role (holds every permission). Referenced only by framework rules
+ * such as "never remove the last active administrator" — business code checks permissions.
+ */
+export const ADMIN_ROLE = 'admin' satisfies SystemRoleName;
+
 export const SYSTEM_ROLES: Record<SystemRoleName, string> = {
   admin: 'Full access to every permission',
   user: 'Default role for registered users',

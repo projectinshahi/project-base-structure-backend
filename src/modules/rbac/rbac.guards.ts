@@ -26,11 +26,7 @@ export function findRoleAssignmentViolations(req: RoleAssignmentRequest): string
   const { actor, targetUserId, targetCurrentPermissions, nextRoles } = req;
   const violations: string[] = [];
   if (actor.userId === targetUserId) violations.push('You cannot change your own roles');
-
-  const beyondActor = targetCurrentPermissions.filter((p) => !actor.permissions.has(p));
-  if (beyondActor.length) {
-    violations.push('You cannot manage a user who has permissions you do not have');
-  }
+  violations.push(...findManageViolations(actor, targetCurrentPermissions));
   for (const role of nextRoles) {
     const missing = role.permissions.filter((p) => !actor.permissions.has(p));
     if (missing.length) {
@@ -44,5 +40,29 @@ export function findRoleAssignmentViolations(req: RoleAssignmentRequest): string
 
 export function assertCanAssignRoles(req: RoleAssignmentRequest): void {
   const [first] = findRoleAssignmentViolations(req);
+  if (first) throw AppError.forbidden(first);
+}
+
+/**
+ * Rule 2 on its own, for every administrative action on another user (edit, activate/deactivate,
+ * password reset): the target must not hold permissions the actor lacks.
+ */
+export function findManageViolations(
+  actor: { permissions: ReadonlySet<string> },
+  targetPermissions: readonly string[],
+): string[] {
+  return targetPermissions.some((p) => !actor.permissions.has(p))
+    ? ['You cannot manage a user who has permissions you do not have']
+    : [];
+}
+
+export function assertCanManageUser(
+  actor: { userId: string; permissions: ReadonlySet<string> },
+  target: { userId: string; permissions: readonly string[] },
+  action: string,
+): void {
+  if (actor.userId === target.userId)
+    throw AppError.forbidden(`You cannot ${action} your own account`);
+  const [first] = findManageViolations(actor, target.permissions);
   if (first) throw AppError.forbidden(first);
 }

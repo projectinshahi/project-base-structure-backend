@@ -28,6 +28,36 @@ const duration = (fallback: string) =>
 const int = (fallback: number, min: number, max: number) =>
   z.coerce.number().int().min(min).max(max).default(fallback);
 
+/** Optional string where an empty value (KEY=) means "not set". */
+const optionalString = z
+  .string()
+  .trim()
+  .optional()
+  .transform((v) => v || undefined);
+
+/** Image/document types the upload service can verify by content (magic bytes / UTF-8). */
+export const SUPPORTED_UPLOAD_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+] as const;
+
+const mimeList = z
+  .string()
+  .transform((v) => [
+    ...new Set(
+      v
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ])
+  .pipe(z.array(z.enum(SUPPORTED_UPLOAD_TYPES)).min(1));
+
 const postgresUrl = z
   .url()
   .refine((v) => /^postgres(ql)?:\/\//.test(v), 'must be a postgresql:// connection string');
@@ -111,6 +141,79 @@ export const envSchema = z
     AUTH_EMAIL_VERIFICATION: z.enum(['off', 'optional', 'required']).default('optional'),
     /** Role given to self-registered users (must exist; the seed creates "user"). */
     AUTH_DEFAULT_ROLE: z.string().trim().min(1).default('user'),
+    /** Lifetime of "set your password" links sent to users created by an administrator. */
+    USER_INVITE_TOKEN_TTL: duration('72h'),
+    /** Expired/used auth tokens are deleted this long after they stopped being valid. */
+    AUTH_TOKEN_RETENTION: duration('7d'),
+
+    // ── Mail ──
+    /** log: never sends (dev-safe; bodies logged only outside production) · smtp · mailpit (local SMTP catcher). */
+    MAIL_DRIVER: z.enum(['log', 'smtp', 'mailpit']).default('log'),
+    /** Sender, e.g. "Acme <no-reply@acme.com>". Required for smtp in production. */
+    MAIL_FROM: optionalString,
+    MAIL_REPLY_TO: optionalString,
+    /** Shown in email footers when set. */
+    MAIL_SUPPORT_EMAIL: optionalString,
+    /** Quote it in .env files ("#2563eb"): an unquoted # starts a comment. Empty = default. */
+    MAIL_BRAND_COLOR: optionalString.pipe(
+      z
+        .string()
+        .regex(/^#[0-9a-fA-F]{6}$/, 'use a quoted hex color like "#2563eb"')
+        .default('#2563eb'),
+    ),
+    /** Absolute https URL of a logo image for email headers (optional). */
+    MAIL_LOGO_URL: optionalString.pipe(z.url().optional()),
+    SMTP_HOST: optionalString,
+    SMTP_PORT: optionalString.pipe(z.coerce.number<string>().int().min(1).max(65535).optional()),
+    /** true = implicit TLS (port 465). false = STARTTLS when offered (587). */
+    SMTP_SECURE: bool(false),
+    SMTP_USER: optionalString,
+    SMTP_PASSWORD: optionalString,
+
+    // ── File storage & uploads ──
+    STORAGE_DRIVER: z.enum(['local', 's3', 'cloudinary']).default('local'),
+    /** Local driver: directory for uploaded files (relative to the project root or absolute). */
+    STORAGE_LOCAL_DIR: z.string().trim().min(1).default('storage/uploads'),
+    S3_BUCKET: optionalString,
+    /** AWS region, or "auto" for Cloudflare R2. */
+    S3_REGION: optionalString,
+    /** Custom endpoint for S3-compatible services (R2, MinIO, Spaces). Empty = AWS. */
+    S3_ENDPOINT: optionalString.pipe(z.url().optional()),
+    S3_ACCESS_KEY_ID: optionalString,
+    S3_SECRET_ACCESS_KEY: optionalString,
+    /** Use https://endpoint/bucket/key URLs (needed by MinIO). Default: virtual-hosted style. */
+    S3_FORCE_PATH_STYLE: bool(false),
+    /** Lifetime of pre-signed download URLs. */
+    S3_SIGNED_URL_TTL: duration('5m'),
+    CLOUDINARY_CLOUD_NAME: optionalString,
+    CLOUDINARY_API_KEY: optionalString,
+    CLOUDINARY_API_SECRET: optionalString,
+    UPLOAD_MAX_FILE_SIZE_MB: int(10, 1, 100),
+    UPLOAD_MAX_FILES: int(5, 1, 20),
+    /** Allowed types (comma-separated). Only types the service can verify by content are accepted. */
+    UPLOAD_ALLOWED_TYPES: mimeList.default([
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'application/pdf',
+    ]),
+    AVATAR_MAX_SIZE_MB: int(2, 1, 20),
+    /** Uploads never attached to anything are deleted after this long. */
+    FILE_ORPHAN_TTL: duration('24h'),
+
+    // ── Background jobs ──
+    /** inline: in-process (default, no setup) · pgboss: durable queue in PostgreSQL (uses DIRECT_URL). */
+    JOBS_DRIVER: z.enum(['inline', 'pgboss']).default('inline'),
+    JOBS_RETRY_LIMIT: int(3, 0, 20),
+    /** First retry delay; doubles on each attempt. */
+    JOBS_RETRY_DELAY: duration('30s'),
+    /** Run scheduled maintenance (token + orphaned-file cleanup) in this process. */
+    JOBS_SCHEDULER_ENABLED: bool(true),
+
+    // ── API docs ──
+    /** Serve Swagger UI at /api/docs. Defaults to false in production. */
+    API_DOCS_ENABLED: optionalBool,
   })
   .superRefine((env, ctx) => {
     const secureCookies = env.COOKIE_SECURE ?? env.NODE_ENV === 'production';
@@ -128,7 +231,39 @@ export const envSchema = z
         message: 'must not exceed SESSION_MAX_AGE',
       });
     }
+    const need = (key: keyof typeof env, when: string) => {
+      if (!env[key])
+        ctx.addIssue({ code: 'custom', path: [key], message: `required when ${when}` });
+    };
+    if (env.MAIL_DRIVER === 'smtp') need('SMTP_HOST', 'MAIL_DRIVER=smtp');
+    if (env.STORAGE_DRIVER === 's3') {
+      for (const key of [
+        'S3_BUCKET',
+        'S3_REGION',
+        'S3_ACCESS_KEY_ID',
+        'S3_SECRET_ACCESS_KEY',
+      ] as const) {
+        need(key, 'STORAGE_DRIVER=s3');
+      }
+    }
+    if (env.STORAGE_DRIVER === 'cloudinary') {
+      for (const key of [
+        'CLOUDINARY_CLOUD_NAME',
+        'CLOUDINARY_API_KEY',
+        'CLOUDINARY_API_SECRET',
+      ] as const) {
+        need(key, 'STORAGE_DRIVER=cloudinary');
+      }
+    }
     if (env.NODE_ENV !== 'production') return;
+    if (env.MAIL_DRIVER === 'mailpit') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MAIL_DRIVER'],
+        message: 'mailpit is for development only',
+      });
+    }
+    if (env.MAIL_DRIVER === 'smtp') need('MAIL_FROM', 'MAIL_DRIVER=smtp in production');
     if (!secureCookies) {
       ctx.addIssue({
         code: 'custom',
@@ -137,7 +272,14 @@ export const envSchema = z
       });
     }
     // Production must never run with template/placeholder values.
-    for (const key of ['JWT_ACCESS_SECRET', 'DATABASE_URL', 'DIRECT_URL'] as const) {
+    for (const key of [
+      'JWT_ACCESS_SECRET',
+      'DATABASE_URL',
+      'DIRECT_URL',
+      'SMTP_PASSWORD',
+      'S3_SECRET_ACCESS_KEY',
+      'CLOUDINARY_API_SECRET',
+    ] as const) {
       const value = env[key];
       if (value && PLACEHOLDER_PATTERN.test(value)) {
         ctx.addIssue({ code: 'custom', path: [key], message: 'placeholder value in production' });

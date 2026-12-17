@@ -148,14 +148,17 @@ The access token carries **no roles or permissions**. `authenticate` loads the u
 login ──► family F, token T1 (cookie)                       sessionExpiresAt = now + SESSION_MAX_AGE
 refresh(T1) ──► T1 revoked "rotated" → T2 issued in F       expiresAt = min(now + REFRESH_TOKEN_TTL, sessionExpiresAt)
 refresh(T1) again:
-   ≤ REFRESH_TOKEN_REUSE_GRACE after rotation and F active ──► concurrent request (two tabs):
-                                                              new access token, cookie NOT changed
-   later ──► REUSE DETECTED: all of F revoked, warning logged, audit "auth.refresh_token_reuse_detected", 401
+   concurrent request (two tabs) ONLY IF all hold:              new access token, cookie NOT changed
+     · rotated ≤ REFRESH_TOKEN_REUSE_GRACE ago (default 5s; 0s disables)
+     · user still ACTIVE
+     · successor T2 neither revoked nor expired
+     · same IP and User-Agent as recorded on T2
+   anything else ──► REUSE DETECTED: all of F revoked, warning logged, audit "auth.refresh_token_reuse_detected", 401
 logout ──► F revoked              logout-all / password change / reset ──► all families of the user revoked
 user deactivated ──► next refresh revokes F (403); next API call 403 ACCOUNT_DISABLED
 ```
 
-Rotation is atomic: a conditional update (`WHERE id = ? AND revoked_at IS NULL`). Two simultaneous refreshes therefore can't both rotate. The loser takes the grace path.
+Rotation is atomic: a conditional update (`WHERE id = ? AND revoked_at IS NULL`). Two simultaneous refreshes therefore can't both rotate. The loser re-reads its token and goes through the same grace rules, so a replay from another client is treated as theft even while the window is open.
 
 ## Authorization (RBAC + permissions)
 
@@ -197,28 +200,31 @@ invoiceRouter.post('/:id/approve', authorize(keys.approve), handler(…));
 | session revoked / user deleted  | `401`                                |
 | user deactivated                | `403 ACCOUNT_DISABLED`               |
 
-**Privilege escalation:** `src/modules/rbac/rbac.guards.ts` (`assertCanAssignRoles`) is the rule set for any role-assignment endpoint (the user-management API in Phase 4 uses it):
+**Privilege escalation:** `src/modules/rbac/rbac.guards.ts` holds the rules. The user-management API ([API.md](API.md#users-apiv1users)) applies them:
 
-1. nobody changes their own roles;
-2. an actor can't manage a user whose permissions exceed their own;
-3. an actor can't grant a role whose permissions exceed their own.
+1. nobody changes their own roles or status (`assertCanManageUser`, `assertCanAssignRoles`);
+2. an actor can't manage a user whose permissions exceed their own (`findManageViolations`);
+3. an actor can't grant a role whose permissions exceed their own;
+4. the last active administrator can't be deactivated or lose the `admin` role (row lock on the admin role inside the transaction, so concurrent requests are serialized).
+
+New endpoints should be declared with `route()` ([SERVICES.md](SERVICES.md#declaring-endpoints-route)): `auth` and `permissions` in the spec add `authenticate`/`authorize` and document them in OpenAPI.
 
 ## Security measures
 
-| Area          | Measure                                                                                                                                                                                                                             |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Passwords     | Argon2id; length 8–128; dummy verification for unknown emails                                                                                                                                                                       |
-| Enumeration   | Generic `202` responses for register, forgot and resend; one generic login error; comparable work on both paths                                                                                                                     |
-| Tokens        | Access JWT pinned to HS256 with issuer and audience checks (`alg=none` and other algorithms rejected); opaque refresh, reset and verify tokens stored hashed; single-use tokens consumed atomically                                 |
-| Cookies       | `httpOnly`, `SameSite=Strict` by default, path-scoped to `/api/v1/auth`, `Secure` forced in production (startup fails otherwise), `SameSite=None` only with `Secure`                                                                |
-| CSRF          | Cookie endpoints require `Content-Type: application/json` (HTML forms can't send it; cross-site fetches need a CORS preflight) and an allowlisted `Origin`/`Referer` when present; Bearer endpoints are not CSRF-prone              |
-| CORS          | Explicit allowlist (`CORS_ORIGINS`, default: `FRONTEND_URL` origin) with credentials; other origins get no CORS headers                                                                                                             |
-| Headers       | Helmet defaults: CSP, HSTS, `nosniff`, frame protection and more; `x-powered-by` disabled                                                                                                                                           |
-| Rate limiting | Global per IP (`RATE_LIMIT_MAX`/`RATE_LIMIT_WINDOW`); stricter per IP + email on login, register, forgot, reset, verify, resend and change-password (`AUTH_RATE_LIMIT_MAX`); `TRUST_PROXY` for correct client IPs behind Render     |
-| Validation    | Strict Zod schemas on every body (unknown keys rejected), trimmed and lower-cased emails                                                                                                                                            |
-| Logging       | pino redacts `authorization`, `cookie`, `set-cookie`, `*.password`, `*.token`, `*.refreshToken`, `*.accessToken`, `*.secret`; production mail driver logs only recipient and subject; Prisma output goes through pino               |
-| Errors        | One central handler; internals never reach clients; DB outages → `503`                                                                                                                                                              |
-| Audit         | `auth.registered`, `auth.login`, `auth.login_failed`, `auth.logout`, `auth.logout_all`, `auth.password_reset_requested`, `auth.password_reset`, `auth.password_changed`, `auth.email_verified`, `auth.refresh_token_reuse_detected` |
+| Area          | Measure                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Passwords     | Argon2id; length 8–128; dummy verification for unknown emails                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Enumeration   | Generic `202` responses for register, forgot and resend; one generic login error; comparable work on both paths                                                                                                                                                                                                                                                                                                                                                                       |
+| Tokens        | Access JWT pinned to HS256 with issuer and audience checks (`alg=none` and other algorithms rejected); opaque refresh, reset and verify tokens stored hashed; single-use tokens consumed atomically                                                                                                                                                                                                                                                                                   |
+| Cookies       | `httpOnly`, `SameSite=Strict` by default, path-scoped to `/api/v1/auth`, `Secure` forced in production (startup fails otherwise), `SameSite=None` only with `Secure`                                                                                                                                                                                                                                                                                                                  |
+| CSRF          | Cookie endpoints require `Content-Type: application/json` (`415` otherwise) **and** a trusted origin: `Origin` must be allowlisted; when it is absent the `Referer`'s origin is used; missing both, `Origin: null` or a foreign origin → `403`. Non-browser clients must send an allowlisted `Origin`. Bearer endpoints are not CSRF-prone                                                                                                                                            |
+| CORS          | Explicit allowlist (`CORS_ORIGINS`, default: `FRONTEND_URL` origin) with credentials; other origins get no CORS headers                                                                                                                                                                                                                                                                                                                                                               |
+| Headers       | Helmet defaults: CSP, HSTS, `nosniff`, frame protection and more; `x-powered-by` disabled                                                                                                                                                                                                                                                                                                                                                                                             |
+| Rate limiting | Global per IP (`RATE_LIMIT_MAX`/`RATE_LIMIT_WINDOW`); stricter per IP + email on login, register, forgot, reset, verify, resend and change-password (`AUTH_RATE_LIMIT_MAX`, separate budget per endpoint); `TRUST_PROXY` for correct client IPs behind Render. In-memory per instance: see [SERVICES.md](SERVICES.md#rate-limit-store-for-multiple-instances) for a shared store                                                                                                      |
+| Validation    | Strict Zod schemas on every body (unknown keys rejected), trimmed and lower-cased emails                                                                                                                                                                                                                                                                                                                                                                                              |
+| Logging       | pino redacts `authorization`, `cookie`, `set-cookie` and password/token/secret fields (incl. `currentPassword`, `newPassword`, `tokenHash`, `apiSecret`); request URLs are logged with token-like query values masked and without the parsed query object; the production mail driver logs only recipient and subject, so reset/verification/invitation links never reach production logs; mails carrying links are never persisted in the job queue; Prisma output goes through pino |
+| Errors        | One central handler; internals never reach clients; DB outages → `503`                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Audit         | `auth.registered`, `auth.login`, `auth.login_failed`, `auth.logout`, `auth.logout_all`, `auth.password_reset_requested`, `auth.password_reset`, `auth.password_changed`, `auth.email_verified`, `auth.refresh_token_reuse_detected`; user/file events in [SERVICES.md](SERVICES.md#activity-and-audit-logs). Metadata is sanitized (no secrets)                                                                                                                                       |
 
 ## Frontend integration (summary)
 

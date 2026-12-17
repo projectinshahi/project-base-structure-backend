@@ -29,6 +29,18 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
   next();
 };
 
+/**
+ * Authenticates when an Authorization header is present (same checks as `authenticate`),
+ * otherwise continues anonymously. For endpoints that serve public AND private resources.
+ */
+export const optionalAuthenticate: RequestHandler = async (req, res, next) => {
+  if (req.get('authorization') === undefined) {
+    next();
+    return;
+  }
+  await authenticate(req, res, next);
+};
+
 /** True when the principal holds every listed permission. */
 export function hasPermission(auth: AuthContext, ...permissions: string[]): boolean {
   return permissions.every((p) => auth.permissions.has(p));

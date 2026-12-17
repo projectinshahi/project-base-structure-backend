@@ -56,6 +56,64 @@ export const config = {
     registrationEnabled: env.AUTH_REGISTRATION_ENABLED,
     emailVerification: env.AUTH_EMAIL_VERIFICATION,
     defaultRole: env.AUTH_DEFAULT_ROLE,
+    inviteTtlMs: parseDuration(env.USER_INVITE_TOKEN_TTL),
+    tokenRetentionMs: parseDuration(env.AUTH_TOKEN_RETENTION),
+  },
+  mail: {
+    driver: env.MAIL_DRIVER,
+    from: env.MAIL_FROM ?? `"${env.APP_NAME.replace(/"/g, '')}" <no-reply@localhost>`,
+    replyTo: env.MAIL_REPLY_TO,
+    smtp: {
+      host: env.MAIL_DRIVER === 'mailpit' ? (env.SMTP_HOST ?? '127.0.0.1') : (env.SMTP_HOST ?? ''),
+      port: env.SMTP_PORT ?? (env.MAIL_DRIVER === 'mailpit' ? 1025 : env.SMTP_SECURE ? 465 : 587),
+      secure: env.SMTP_SECURE,
+      user: env.SMTP_USER,
+      password: env.SMTP_PASSWORD,
+    },
+    /** Branding shared by every email template. */
+    brand: {
+      appName: env.APP_NAME,
+      frontendUrl: env.FRONTEND_URL.replace(/\/+$/, ''),
+      color: env.MAIL_BRAND_COLOR,
+      logoUrl: env.MAIL_LOGO_URL,
+      supportEmail: env.MAIL_SUPPORT_EMAIL,
+    },
+  },
+  storage: {
+    driver: env.STORAGE_DRIVER,
+    localDir: env.STORAGE_LOCAL_DIR,
+    s3: {
+      bucket: env.S3_BUCKET ?? '',
+      region: env.S3_REGION ?? '',
+      endpoint: env.S3_ENDPOINT,
+      accessKeyId: env.S3_ACCESS_KEY_ID ?? '',
+      secretAccessKey: env.S3_SECRET_ACCESS_KEY ?? '',
+      forcePathStyle: env.S3_FORCE_PATH_STYLE,
+      signedUrlTtlSeconds: Math.floor(parseDuration(env.S3_SIGNED_URL_TTL) / 1000),
+    },
+    cloudinary: {
+      cloudName: env.CLOUDINARY_CLOUD_NAME ?? '',
+      apiKey: env.CLOUDINARY_API_KEY ?? '',
+      apiSecret: env.CLOUDINARY_API_SECRET ?? '',
+    },
+  },
+  uploads: {
+    maxFileSize: env.UPLOAD_MAX_FILE_SIZE_MB * 1024 * 1024,
+    maxFiles: env.UPLOAD_MAX_FILES,
+    allowedTypes: env.UPLOAD_ALLOWED_TYPES,
+    avatarMaxSize: env.AVATAR_MAX_SIZE_MB * 1024 * 1024,
+    orphanTtlMs: parseDuration(env.FILE_ORPHAN_TTL),
+  },
+  jobs: {
+    driver: env.JOBS_DRIVER,
+    retryLimit: env.JOBS_RETRY_LIMIT,
+    retryDelayMs: parseDuration(env.JOBS_RETRY_DELAY),
+    schedulerEnabled: env.JOBS_SCHEDULER_ENABLED,
+    /** pg-boss needs a session connection: the DIRECT (non-pooled) URL on Neon. */
+    databaseUrl: env.DIRECT_URL ?? env.DATABASE_URL,
+  },
+  docs: {
+    enabled: env.API_DOCS_ENABLED ?? env.NODE_ENV !== 'production',
   },
   cookies: {
     refreshTokenName: 'refresh_token',

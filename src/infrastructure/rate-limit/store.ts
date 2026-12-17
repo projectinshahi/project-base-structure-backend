@@ -17,7 +17,7 @@ import type { Store } from 'express-rate-limit';
  *   //   return new RedisStore({ sendCommand: (...a) => redisClient.sendCommand(a), prefix: `rl:${name}:` });
  *
  * `name` is unique per limiter (e.g. "global", "auth-login") so counters never collide.
- * See docs/AUTH.md → "Rate limiting".
+ * See docs/SERVICES.md → "Rate-limit store for multiple instances".
  */
 export function createRateLimitStore(_name: string): Store | undefined {
   return undefined; // express-rate-limit's MemoryStore

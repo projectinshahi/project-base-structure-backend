@@ -61,6 +61,7 @@ export async function loadPrincipal(
       name: true,
       status: true,
       emailVerifiedAt: true,
+      avatarFileId: true,
       roles: {
         select: {
           role: {
@@ -276,4 +277,22 @@ export function changePassword(userId: string, passwordHash: string, now: Date) 
     await revokeAllUserSessions(userId, 'password_changed', now, tx);
     await invalidateVerificationTokens(userId, 'PASSWORD_RESET', now, tx);
   });
+}
+
+// ───────────────────────────── maintenance ─────────────────────────────
+
+/**
+ * Deletes refresh/verification tokens that expired, were revoked or were used before `cutoff`.
+ * Recently revoked rows are kept until then so reuse detection still recognizes replays.
+ */
+export async function deleteStaleTokens(cutoff: Date) {
+  const [refresh, verification] = await prisma.$transaction([
+    prisma.refreshToken.deleteMany({
+      where: { OR: [{ expiresAt: { lt: cutoff } }, { revokedAt: { lt: cutoff } }] },
+    }),
+    prisma.verificationToken.deleteMany({
+      where: { OR: [{ expiresAt: { lt: cutoff } }, { usedAt: { lt: cutoff } }] },
+    }),
+  ]);
+  return { refreshTokens: refresh.count, verificationTokens: verification.count };
 }

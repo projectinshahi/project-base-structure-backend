@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { config } from './config/index.js';
 import { disconnectDatabase } from './infrastructure/database/prisma.js';
+import { startJobs, stopJobs } from './infrastructure/jobs/jobs.js';
 import { logger } from './infrastructure/logger/logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -10,6 +11,10 @@ const server = createApp().listen(config.app.port, config.app.host, () => {
     { port: config.app.port, env: config.env },
     `${config.app.name} API listening on http://${config.app.host}:${config.app.port}`,
   );
+  // After listen: a slow/unavailable job backend must not block health checks.
+  startJobs().catch((err: unknown) => {
+    logger.error({ err }, 'Background jobs failed to start');
+  });
 });
 
 let shuttingDown = false;
@@ -23,9 +28,13 @@ function shutdown(signal: string) {
   }, SHUTDOWN_TIMEOUT_MS);
   force.unref();
 
-  // Stop accepting connections, let in-flight requests finish, then release the DB pool.
+  // Stop accepting connections, let in-flight requests and jobs finish, then release the DB pool.
   server.close((closeError) => {
-    disconnectDatabase()
+    stopJobs()
+      .catch((err: unknown) => {
+        logger.error({ err }, 'Stopping jobs failed');
+      })
+      .then(disconnectDatabase)
       .catch((err: unknown) => {
         logger.error({ err }, 'Database disconnect failed');
       })

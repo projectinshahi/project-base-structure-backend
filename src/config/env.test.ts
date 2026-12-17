@@ -91,4 +91,43 @@ describe('parseEnv', () => {
       /AUTH_REGISTRATION_ENABLED/,
     );
   });
+
+  it('Phase 4 services work with no credentials while disabled (defaults)', () => {
+    const env = parseEnv(base);
+    expect(env).toMatchObject({
+      MAIL_DRIVER: 'log',
+      STORAGE_DRIVER: 'local',
+      JOBS_DRIVER: 'inline',
+      MAIL_BRAND_COLOR: '#2563eb',
+      UPLOAD_MAX_FILE_SIZE_MB: 10,
+    });
+    // Empty template values mean "not set".
+    const blank = parseEnv({ ...base, SMTP_PORT: '', MAIL_BRAND_COLOR: '', API_DOCS_ENABLED: '' });
+    expect(blank.SMTP_PORT).toBeUndefined();
+    expect(blank.MAIL_BRAND_COLOR).toBe('#2563eb');
+    expect(blank.API_DOCS_ENABLED).toBeUndefined();
+  });
+
+  it('requires provider settings only for the selected driver', () => {
+    expect(() => parseEnv({ ...base, MAIL_DRIVER: 'smtp' })).toThrow(/SMTP_HOST: required/);
+    expect(() => parseEnv({ ...base, STORAGE_DRIVER: 's3', S3_BUCKET: 'b' })).toThrow(
+      /S3_SECRET_ACCESS_KEY: required/,
+    );
+    expect(() => parseEnv({ ...base, STORAGE_DRIVER: 'cloudinary' })).toThrow(
+      /CLOUDINARY_API_SECRET: required/,
+    );
+    expect(() => parseEnv({ ...base, SMTP_PORT: '0' })).toThrow(/SMTP_PORT/);
+    expect(() => parseEnv({ ...base, UPLOAD_ALLOWED_TYPES: 'image/svg+xml' })).toThrow(
+      /UPLOAD_ALLOWED_TYPES/,
+    );
+    expect(() => parseEnv({ ...base, MAIL_BRAND_COLOR: 'blue' })).toThrow(/MAIL_BRAND_COLOR/);
+  });
+
+  it('production: no Mailpit, smtp needs MAIL_FROM', () => {
+    const prod = { ...base, NODE_ENV: 'production', JWT_ACCESS_SECRET: 'k'.repeat(40) };
+    expect(() => parseEnv({ ...prod, MAIL_DRIVER: 'mailpit' })).toThrow(/development only/);
+    expect(() => parseEnv({ ...prod, MAIL_DRIVER: 'smtp', SMTP_HOST: 'smtp.example.com' })).toThrow(
+      /MAIL_FROM/,
+    );
+  });
 });

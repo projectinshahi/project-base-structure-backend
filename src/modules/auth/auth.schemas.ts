@@ -66,3 +66,32 @@ export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+// ───────────────────────────── responses (documentation) ─────────────────────────────
+
+export const currentUserSchema = z
+  .object({
+    id: z.uuid(),
+    email: z.string(),
+    name: z.string(),
+    status: z.enum(['ACTIVE', 'INACTIVE']),
+    emailVerified: z.boolean(),
+    emailVerifiedAt: z.iso.datetime().nullable(),
+    avatarUrl: z.string().nullable().describe('Relative to the API origin'),
+    roles: z.array(z.string()),
+    permissions: z.array(z.string()),
+  })
+  .meta({ id: 'CurrentUser', description: 'The signed-in user with effective permissions' });
+
+export const authTokenSchema = z
+  .object({
+    accessToken: z.string().describe('JWT for the Authorization: Bearer header (keep in memory)'),
+    tokenType: z.literal('Bearer'),
+    expiresIn: z.int().describe('Access-token lifetime in seconds'),
+    user: currentUserSchema,
+  })
+  .meta({
+    id: 'AuthToken',
+    description:
+      'The refresh token is set as the httpOnly `refresh_token` cookie, never in the body',
+  });

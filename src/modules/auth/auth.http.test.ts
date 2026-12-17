@@ -16,7 +16,7 @@ import { signAccessToken } from './token.service.js';
 vi.mock('./auth.repository.js');
 vi.mock('../audit/audit.service.js');
 vi.mock('../../infrastructure/mail/mail.service.js', () => ({
-  sendMail: vi.fn(() => Promise.resolve()),
+  queueMail: vi.fn(() => Promise.resolve()),
 }));
 
 const app = createApp();
@@ -39,6 +39,7 @@ const principal = (
     name: 'Ada',
     status: 'ACTIVE',
     emailVerifiedAt: new Date('2026-01-01'),
+    avatarFileId: null,
     ...user,
   },
   roles: ['user'],

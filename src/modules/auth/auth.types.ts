@@ -1,3 +1,4 @@
+import { config } from '../../config/index.js';
 import type { UserStatus } from '../../generated/prisma/client.js';
 
 /** The authenticated principal, attached to `req.auth` by the `authenticate` middleware. */
@@ -16,6 +17,7 @@ export interface AuthUser {
   name: string;
   status: UserStatus;
   emailVerifiedAt: Date | null;
+  avatarFileId: string | null;
 }
 
 /** User representation returned by the API (never contains secrets). */
@@ -26,6 +28,8 @@ export interface PublicUser {
   status: UserStatus;
   emailVerified: boolean;
   emailVerifiedAt: string | null;
+  /** Public image URL relative to the API origin, or null. */
+  avatarUrl: string | null;
   roles: string[];
   permissions: string[];
 }
@@ -47,7 +51,13 @@ export function toPublicUser(ctx: Pick<AuthContext, 'user' | 'roles' | 'permissi
     status: ctx.user.status,
     emailVerified: ctx.user.emailVerifiedAt !== null,
     emailVerifiedAt: ctx.user.emailVerifiedAt?.toISOString() ?? null,
+    avatarUrl: ctx.user.avatarFileId ? fileContentUrl(ctx.user.avatarFileId) : null,
     roles: [...ctx.roles].sort(),
     permissions: [...ctx.permissions].sort(),
   };
+}
+
+/** Where the files module serves a file's bytes (relative to the API origin). Avatars are public. */
+export function fileContentUrl(fileId: string): string {
+  return `${config.app.apiPrefix}/files/${fileId}/content`;
 }
