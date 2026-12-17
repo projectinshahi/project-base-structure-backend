@@ -88,24 +88,50 @@ async function collectFill(file: string, template: string, existing: string | nu
   return fill;
 }
 
-async function prepare(file: string, templateFile: string) {
+interface EnvPlan {
+  file: string;
+  isNew: boolean;
+  result: ReturnType<typeof mergeEnvTemplate>;
+  env: Record<string, string>;
+}
+
+/** Computes the new content of an env file WITHOUT writing anything (prompts if interactive). */
+async function plan(file: string, templateFile: string): Promise<EnvPlan> {
   if (!existsSync(templateFile)) throw new Error(`${templateFile} is missing`);
   const template = readFileSync(templateFile, 'utf8');
   const existing = existsSync(file) ? readFileSync(file, 'utf8') : null;
   console.log(`\n${existing === null ? 'Creating' : 'Checking'} ${file}`);
-
   const result = mergeEnvTemplate(template, existing, await collectFill(file, template, existing));
+  return { file, isNew: existing === null, result, env: parseEnvText(result.text) };
+}
+
+/**
+ * Database safety validation, run BEFORE any file is written: the test environment must never
+ * point at the development database (pooled and direct Neon hosts are treated as the same DB).
+ */
+function assertSeparateDatabases(dev: Record<string, string>, test: Record<string, string>) {
+  const t = test.DATABASE_URL;
+  if (!t || isPlaceholder(t)) return;
+  for (const key of ['DATABASE_URL', 'DIRECT_URL']) {
+    const d = dev[key];
+    if (d && !isPlaceholder(d) && sameDatabase(t, d)) {
+      throw new Error(
+        `.env.test DATABASE_URL points at the development database (${key} in .env). Use a separate test database. No files were changed.`,
+      );
+    }
+  }
+}
+
+function write({ file, isNew, result, env }: EnvPlan) {
   if (!result.changed) {
     console.log(`✔ ${file} is up to date — nothing changed`);
   } else {
     writeFileSync(file, result.text, { mode: 0o600 });
     console.log(
-      `✔ ${file} ${existing === null ? 'created' : 'updated'}; wrote: ${result.written.join(', ') || '(template defaults)'}`,
+      `✔ ${file} ${isNew ? 'created' : 'updated'}; wrote: ${result.written.join(', ') || '(template defaults)'}`,
     );
   }
-
   // Report (never print values) what still needs attention.
-  const env = parseEnvText(result.text);
   for (const key of ['DATABASE_URL', 'JWT_ACCESS_SECRET']) {
     if (key in env && isPlaceholder(env[key]))
       console.warn(`⚠ ${file}: ${key} still needs a real value`);
@@ -113,7 +139,6 @@ async function prepare(file: string, templateFile: string) {
   if (env.SEED_ADMIN_PASSWORD && result.written.includes('SEED_ADMIN_PASSWORD')) {
     console.log(`ℹ A random SEED_ADMIN_PASSWORD was generated and stored in ${file} (not shown).`);
   }
-  return env;
 }
 
 function renamePackage(name: string) {
@@ -139,30 +164,25 @@ async function main() {
   console.log('Project setup\n');
   checkNode();
 
-  const devEnv = await prepare('.env', '.env.example');
-
+  const devPlan = await plan('.env', '.env.example');
   const wantTest =
     flag('test') ||
     (rl !== null &&
       /^y/i.test(await ask('Also prepare .env.test for integration tests? (y/N)', 'N')));
-  if (wantTest) {
-    const testEnv = await prepare('.env.test', '.env.test.example');
-    const t = testEnv.DATABASE_URL;
-    if (t && !isPlaceholder(t)) {
-      for (const d of [devEnv.DATABASE_URL, devEnv.DIRECT_URL]) {
-        if (d && !isPlaceholder(d) && sameDatabase(t, d)) {
-          throw new Error(
-            '.env.test DATABASE_URL points at the development database. Use a separate test database.',
-          );
-        }
-      }
-    }
-    if (testEnv.TEST_DATABASE_RESET_ALLOWED !== 'true') {
+  const testPlan = wantTest ? await plan('.env.test', '.env.test.example') : null;
+
+  // Validate everything first; write only when every check passed.
+  if (testPlan) assertSeparateDatabases(devPlan.env, testPlan.env);
+  write(devPlan);
+  if (testPlan) {
+    write(testPlan);
+    if (testPlan.env.TEST_DATABASE_RESET_ALLOWED !== 'true') {
       console.log(
         'ℹ .env.test: set TEST_DATABASE_RESET_ALLOWED=true only after confirming its DATABASE_URL is a disposable test database.',
       );
     }
   }
+  const devEnv = devPlan.env;
 
   const name = option('name');
   if (name) renamePackage(name);

@@ -113,8 +113,10 @@ export interface NewRefreshToken {
   userAgent?: string | undefined;
 }
 
+export const USER_AGENT_MAX = 500;
+
 function refreshData(t: NewRefreshToken) {
-  return { ...t, ip: t.ip ?? null, userAgent: t.userAgent?.slice(0, 500) ?? null };
+  return { ...t, ip: t.ip ?? null, userAgent: t.userAgent?.slice(0, USER_AGENT_MAX) ?? null };
 }
 
 export function createRefreshToken(token: NewRefreshToken, db: DbClient = prisma) {
@@ -128,12 +130,22 @@ export function findRefreshTokenByHash(tokenHash: string) {
       id: true,
       userId: true,
       familyId: true,
+      tokenHash: true,
       expiresAt: true,
       sessionExpiresAt: true,
       revokedAt: true,
       revokedReason: true,
+      replacedById: true,
       user: { select: { status: true } },
     },
+  });
+}
+
+/** The token that replaced a rotated one: used to decide whether a replay is a concurrent request. */
+export function findRefreshTokenSuccessor(id: string) {
+  return prisma.refreshToken.findUnique({
+    where: { id },
+    select: { revokedAt: true, expiresAt: true, ip: true, userAgent: true },
   });
 }
 
@@ -152,13 +164,6 @@ export function rotateRefreshToken(oldId: string, next: NewRefreshToken, now: Da
     await tx.refreshToken.create({ data: refreshData(next) });
     return true;
   });
-}
-
-export async function hasActiveTokenInFamily(familyId: string, now: Date) {
-  const count = await prisma.refreshToken.count({
-    where: { familyId, revokedAt: null, expiresAt: { gt: now } },
-  });
-  return count > 0;
 }
 
 export function revokeFamily(familyId: string, reason: string, now: Date, db: DbClient = prisma) {

@@ -90,8 +90,11 @@ export const envSchema = z
     REFRESH_TOKEN_TTL: duration('7d'),
     /** Absolute maximum length of a login session, regardless of activity. */
     SESSION_MAX_AGE: duration('30d'),
-    /** Window in which a just-rotated refresh token is treated as a concurrent request, not theft. 0 disables. */
-    REFRESH_TOKEN_REUSE_GRACE: duration('10s'),
+    /**
+     * Window in which a just-rotated refresh token, presented again by the SAME client while
+     * its successor is unused, is treated as a concurrent request (two tabs), not theft. 0s disables.
+     */
+    REFRESH_TOKEN_REUSE_GRACE: duration('5s'),
     PASSWORD_RESET_TOKEN_TTL: duration('30m'),
     EMAIL_VERIFICATION_TOKEN_TTL: duration('24h'),
 

@@ -3,6 +3,7 @@ import type { Request, RequestHandler } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { config } from '../../config/index.js';
+import { createRateLimitStore } from '../../infrastructure/rate-limit/store.js';
 import { AppError, ErrorCode } from '../http/app-error.js';
 
 /** Security headers. CSP stays strict: the API serves JSON only (Swagger gets its own policy later). */
@@ -31,6 +32,8 @@ function rateLimited(message: string): RequestHandler {
 }
 
 export interface RateLimiterOptions {
+  /** Unique, stable name: the counter namespace in a shared store (e.g. "auth-login"). */
+  name: string;
   windowMs: number;
   limit: number;
   /** Extra key component (e.g. normalized email) combined with the client IP. */
@@ -42,10 +45,12 @@ export interface RateLimiterOptions {
  * Builds a rate limiter that answers with the standard error envelope (429 RATE_LIMITED)
  * and IETF `RateLimit` headers. Keys are the client IP (IPv6 by /56 subnet), optionally
  * combined with a request-derived value.
- * ponytail: in-memory store = per instance; plug a shared store (Redis/Postgres) when scaling out.
+ * Counters are kept by `createRateLimitStore` (in memory per instance unless replaced there).
  */
-export function createRateLimiter({ windowMs, limit, keyBy, message }: RateLimiterOptions) {
+export function createRateLimiter({ name, windowMs, limit, keyBy, message }: RateLimiterOptions) {
+  const store = createRateLimitStore(name);
   return rateLimit({
+    ...(store ? { store } : {}),
     windowMs,
     limit,
     standardHeaders: 'draft-8',
@@ -61,6 +66,7 @@ export function createRateLimiter({ windowMs, limit, keyBy, message }: RateLimit
 
 /** Whole-API limiter (health probes are mounted before it). */
 export const globalRateLimit = createRateLimiter({
+  name: 'global',
   windowMs: config.rateLimit.windowMs,
   limit: config.rateLimit.max,
 });
@@ -68,11 +74,13 @@ export const globalRateLimit = createRateLimiter({
 /**
  * CSRF protection for endpoints authenticated by COOKIE (refresh, logout).
  * Bearer-token endpoints are not CSRF-prone: browsers never attach Authorization headers.
- *  1. Content-Type must be application/json → a cross-site HTML form cannot send it, and a
- *     cross-site fetch with it requires a CORS preflight that the allowlist rejects.
- *  2. If the browser sends Origin (or Referer), it must be in the CORS allowlist.
+ * All of the following must hold:
+ *  1. Content-Type is application/json → a cross-site HTML form cannot send it, and a
+ *     cross-site fetch with it needs a CORS preflight that the allowlist rejects.
+ *  2. The request proves where it comes from: `Origin` (or, when a browser omits it,
+ *     `Referer`) must be present and in the CORS allowlist. Missing, `null` or unparsable
+ *     values are rejected. Non-browser clients must send an allowlisted `Origin` header.
  *  3. The cookie itself is SameSite=Strict (default) and scoped to the auth path.
- * Non-browser clients that send neither Origin nor Referer are allowed (they cannot be CSRF'd).
  */
 export const requireTrustedOrigin: RequestHandler = (req, _res, next) => {
   // Header check (not req.is): a body-less POST with a JSON content type is legitimate.
@@ -82,19 +90,24 @@ export const requireTrustedOrigin: RequestHandler = (req, _res, next) => {
     );
     return;
   }
-  const origin = req.get('origin') ?? refererOrigin(req.get('referer'));
-  if (origin !== undefined && !config.http.corsOrigins.includes(origin)) {
-    next(AppError.forbidden('Request origin is not allowed'));
+  const origin = requestOrigin(req);
+  if (origin === undefined || !config.http.corsOrigins.includes(origin)) {
+    next(AppError.forbidden('Request origin is missing or not allowed'));
     return;
   }
   next();
 };
 
-function refererOrigin(referer: string | undefined): string | undefined {
+/** Origin header, else the origin of Referer. `undefined` when neither yields an origin. */
+export function requestOrigin(req: Request): string | undefined {
+  const origin = req.get('origin');
+  if (origin !== undefined) return origin === 'null' ? undefined : origin;
+  const referer = req.get('referer');
   if (!referer) return undefined;
   try {
-    return new URL(referer).origin;
+    const parsed = new URL(referer).origin;
+    return parsed === 'null' ? undefined : parsed;
   } catch {
-    return 'invalid';
+    return undefined;
   }
 }

@@ -11,11 +11,13 @@ import * as repo from './auth.repository.js';
  *
  *  login            → new family, token T1 (cookie)
  *  refresh with T1  → T1 revoked ("rotated", replacedBy T2), T2 issued in the same family
- *  T1 presented again:
- *    - within REFRESH_TOKEN_REUSE_GRACE of its rotation while the family is still active
- *      → treated as a concurrent request (e.g. two tabs): a new access token is issued, the
- *        cookie is left alone (the browser already holds T2)
- *    - later → REUSE DETECTED: the whole family is revoked and the event is audited
+ *  T1 presented again → treated as a CONCURRENT request (two tabs racing) only when ALL hold:
+ *    - it was rotated at most REFRESH_TOKEN_REUSE_GRACE ago,
+ *    - its direct successor T2 is still unused and unexpired (no further rotation happened),
+ *    - the request comes from the same client that performed the rotation (IP + User-Agent
+ *      recorded on T2), and the account is active.
+ *    Then a new access token is issued and the cookie is left alone (the browser holds T2).
+ *  Anything else → REUSE DETECTED: the whole family is revoked and the event is audited.
  *  logout / password change / reset / deactivation → family (or all families) revoked
  *
  * Token lifetime slides by REFRESH_TOKEN_TTL on every refresh but never beyond the session's
@@ -93,13 +95,37 @@ export async function refreshSession(
     now,
   );
   if (!rotated) {
-    // Another request rotated this token between our read and our write: concurrent refresh.
-    return handleRevokedToken({ ...current, revokedAt: now, revokedReason: 'rotated' }, now, ctx);
+    // Another request rotated/revoked this token between our read and our write: re-read it
+    // (to learn its successor) and apply the same concurrent-vs-reuse rules.
+    const latest = await repo.findRefreshTokenByHash(current.tokenHash);
+    if (!latest?.revokedAt) throw invalidSession();
+    return handleRevokedToken(latest, now, ctx);
   }
   return { userId: current.userId, sessionId: current.familyId, refresh: { token, expiresAt } };
 }
 
 type StoredToken = NonNullable<Awaited<ReturnType<typeof repo.findRefreshTokenByHash>>>;
+
+const sameClient = (a: { ip: string | null; userAgent: string | null }, ctx: RequestContext) =>
+  a.ip === (ctx.ip ?? null) &&
+  a.userAgent === (ctx.userAgent?.slice(0, repo.USER_AGENT_MAX) ?? null);
+
+async function isConcurrentRefresh(
+  token: StoredToken,
+  revokedAt: Date,
+  now: Date,
+  ctx: RequestContext,
+) {
+  if (now.getTime() - revokedAt.getTime() > config.auth.refreshToken.reuseGraceMs) return false;
+  if (token.user.status !== 'ACTIVE' || !token.replacedById) return false;
+  const successor = await repo.findRefreshTokenSuccessor(token.replacedById);
+  return (
+    successor !== null &&
+    successor.revokedAt === null &&
+    successor.expiresAt > now &&
+    sameClient(successor, ctx)
+  );
+}
 
 async function handleRevokedToken(
   token: StoredToken,
@@ -109,16 +135,12 @@ async function handleRevokedToken(
   // Logged-out / revoked sessions: simply invalid (not theft).
   if (token.revokedReason !== 'rotated' || !token.revokedAt) throw invalidSession();
 
-  const sinceRotation = now.getTime() - token.revokedAt.getTime();
-  if (
-    sinceRotation <= config.auth.refreshToken.reuseGraceMs &&
-    token.user.status === 'ACTIVE' &&
-    (await repo.hasActiveTokenInFamily(token.familyId, now))
-  ) {
+  if (await isConcurrentRefresh(token, token.revokedAt, now, ctx)) {
     return { userId: token.userId, sessionId: token.familyId, refresh: undefined };
   }
 
-  // A rotated token came back after the grace window: it was copied. Kill the whole session.
+  // A rotated token came back from another client, too late, or after further rotation:
+  // it was copied. Kill the whole session.
   await repo.revokeFamily(token.familyId, 'reuse_detected', now);
   logger.warn({ userId: token.userId, sessionId: token.familyId }, 'Refresh token reuse detected');
   await recordAudit({

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { config } from '../../config/index.js';
 import { hashToken } from '../../core/security/tokens.js';
 import { recordAudit } from '../audit/audit.service.js';
 import * as repo from './auth.repository.js';
@@ -19,16 +20,34 @@ const stored = (over: Partial<Stored> = {}): Stored => ({
   familyId: 'fam-1',
   expiresAt: new Date(NOW.getTime() + DAY),
   sessionExpiresAt: new Date(NOW.getTime() + 20 * DAY),
+  tokenHash: 'hash-1',
   revokedAt: null,
   revokedReason: null,
+  replacedById: null,
   user: { status: 'ACTIVE' },
+  ...over,
+});
+
+/** T1 rotated `agoMs` ago into an unused successor created by the same client as `ctx`. */
+const rotated = (agoMs: number) =>
+  stored({
+    revokedAt: new Date(NOW.getTime() - agoMs),
+    revokedReason: 'rotated',
+    replacedById: 'tok-2',
+  });
+type Successor = NonNullable<Awaited<ReturnType<typeof repo.findRefreshTokenSuccessor>>>;
+const successor = (over: Partial<Successor> = {}): Successor => ({
+  revokedAt: null,
+  expiresAt: new Date(NOW.getTime() + DAY),
+  ip: ctx.ip,
+  userAgent: ctx.userAgent,
   ...over,
 });
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
   vi.mocked(repo.rotateRefreshToken).mockResolvedValue(true);
-  vi.mocked(repo.hasActiveTokenInFamily).mockResolvedValue(true);
+  vi.mocked(repo.findRefreshTokenSuccessor).mockResolvedValue(successor());
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -105,41 +124,86 @@ describe('refreshSession', () => {
     expect(repo.revokeFamily).toHaveBeenCalledWith('fam-1', 'account_disabled', NOW);
   });
 
-  it('concurrent refresh within the grace window: access only, cookie untouched, no revocation', async () => {
-    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(
-      stored({ revokedAt: new Date(NOW.getTime() - 3000), revokedReason: 'rotated' }),
-    );
+  it('concurrent refresh (same client, successor unused, within grace): access only, cookie untouched', async () => {
+    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(rotated(2000));
     const out = await refreshSession('raw', ctx);
     expect(out).toEqual({ userId: 'user-1', sessionId: 'fam-1', refresh: undefined });
+    expect(repo.findRefreshTokenSuccessor).toHaveBeenCalledWith('tok-2');
     expect(repo.revokeFamily).not.toHaveBeenCalled();
   });
 
-  it('REUSE after the grace window revokes the whole family and is audited', async () => {
-    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(
-      stored({ revokedAt: new Date(NOW.getTime() - 60_000), revokedReason: 'rotated' }),
-    );
+  const expectReuse = async () => {
     await expect(refreshSession('raw', ctx)).rejects.toMatchObject({ status: 401 });
     expect(repo.revokeFamily).toHaveBeenCalledWith('fam-1', 'reuse_detected', NOW);
     expect(recordAudit).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'auth.refresh_token_reuse_detected', actorId: 'user-1' }),
     );
+  };
+
+  it('REUSE after the grace window (default 5s) revokes the whole family and is audited', async () => {
+    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(rotated(6000));
+    await expectReuse();
   });
 
-  it('reuse inside the grace window of an already-dead family is still treated as theft', async () => {
-    vi.mocked(repo.hasActiveTokenInFamily).mockResolvedValue(false);
-    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(
-      stored({ revokedAt: new Date(NOW.getTime() - 1000), revokedReason: 'rotated' }),
+  it('replay within the window from a DIFFERENT user agent is theft, not concurrency', async () => {
+    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(rotated(1000));
+    vi.mocked(repo.findRefreshTokenSuccessor).mockResolvedValue(successor({ userAgent: 'curl/8' }));
+    await expectReuse();
+  });
+
+  it('replay within the window from a DIFFERENT IP is theft, not concurrency', async () => {
+    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(rotated(1000));
+    vi.mocked(repo.findRefreshTokenSuccessor).mockResolvedValue(successor({ ip: '198.51.100.9' }));
+    await expectReuse();
+  });
+
+  it('replay after the successor was itself rotated/revoked is theft', async () => {
+    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(rotated(1000));
+    vi.mocked(repo.findRefreshTokenSuccessor).mockResolvedValue(
+      successor({ revokedAt: new Date(NOW.getTime() - 500) }),
     );
-    await expect(refreshSession('raw', ctx)).rejects.toMatchObject({ status: 401 });
-    expect(repo.revokeFamily).toHaveBeenCalledWith('fam-1', 'reuse_detected', NOW);
+    await expectReuse();
   });
 
-  it('lost rotation race (another request rotated first) → grace path, never two new tokens', async () => {
-    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(stored());
+  it('replay for a deactivated account is never granted', async () => {
+    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue({
+      ...rotated(1000),
+      user: { status: 'INACTIVE' },
+    });
+    await expectReuse();
+    expect(repo.findRefreshTokenSuccessor).not.toHaveBeenCalled();
+  });
+
+  it('REFRESH_TOKEN_REUSE_GRACE=0s disables the window entirely', async () => {
+    const refreshCfg = config.auth.refreshToken as { reuseGraceMs: number };
+    const original = refreshCfg.reuseGraceMs;
+    refreshCfg.reuseGraceMs = 0;
+    try {
+      vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(rotated(1));
+      await expectReuse();
+    } finally {
+      refreshCfg.reuseGraceMs = original;
+    }
+  });
+
+  it('lost rotation race: re-reads the token and applies the same rules (same client → access only)', async () => {
+    vi.mocked(repo.findRefreshTokenByHash)
+      .mockResolvedValueOnce(stored({ replacedById: null }))
+      .mockResolvedValueOnce(rotated(0));
     vi.mocked(repo.rotateRefreshToken).mockResolvedValue(false);
     const out = await refreshSession('raw', ctx);
     expect(out.refresh).toBeUndefined();
+    expect(repo.findRefreshTokenByHash).toHaveBeenLastCalledWith('hash-1');
     expect(repo.revokeFamily).not.toHaveBeenCalled();
+  });
+
+  it('lost rotation race from a different client → reuse detected', async () => {
+    vi.mocked(repo.findRefreshTokenByHash)
+      .mockResolvedValueOnce(stored())
+      .mockResolvedValueOnce(rotated(0));
+    vi.mocked(repo.findRefreshTokenSuccessor).mockResolvedValue(successor({ userAgent: 'other' }));
+    vi.mocked(repo.rotateRefreshToken).mockResolvedValue(false);
+    await expectReuse();
   });
 });
 

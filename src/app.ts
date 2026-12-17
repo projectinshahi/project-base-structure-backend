@@ -6,7 +6,7 @@ import { createErrorHandler } from './core/middleware/error-handler.js';
 import { notFound } from './core/middleware/not-found.js';
 import { corsPolicy, globalRateLimit, securityHeaders } from './core/middleware/security.js';
 import { requestId } from './core/middleware/request-id.js';
-import { logger } from './infrastructure/logger/logger.js';
+import { httpLogSerializers, logger } from './infrastructure/logger/logger.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { modules } from './modules/registry.js';
 
@@ -23,6 +23,8 @@ export function createApp() {
       logger,
       genReqId: (req) => (req as express.Request).id,
       autoLogging: { ignore: (req) => req.url.startsWith('/health') },
+      // Never log token-like query values (e.g. links pasted with ?token=…).
+      serializers: httpLogSerializers,
       customLogLevel: (_req, res, err) =>
         err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info',
     }),

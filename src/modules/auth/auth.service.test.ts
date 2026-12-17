@@ -194,8 +194,10 @@ describe('refresh', () => {
       familyId: 'fam',
       expiresAt: new Date(Date.now() + 60_000),
       sessionExpiresAt: new Date(Date.now() + 60_000),
+      tokenHash: 'h',
       revokedAt: null,
       revokedReason: null,
+      replacedById: null,
       user: { status: 'ACTIVE' },
     });
     vi.mocked(repo.rotateRefreshToken).mockResolvedValue(true);

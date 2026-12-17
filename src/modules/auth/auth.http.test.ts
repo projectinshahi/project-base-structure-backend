@@ -158,8 +158,10 @@ describe('refresh / logout (cookie endpoints, CSRF-protected)', () => {
     familyId: 'fam-1',
     expiresAt: new Date(Date.now() + 86_400_000),
     sessionExpiresAt: new Date(Date.now() + 86_400_000),
+    tokenHash: 'h',
     revokedAt: null,
     revokedReason: null,
+    replacedById: null,
     user: { status: 'ACTIVE' as const },
   };
 
@@ -197,25 +199,81 @@ describe('refresh / logout (cookie endpoints, CSRF-protected)', () => {
     expect(cookieHeader(res)).toMatch(/^refresh_token=[A-Za-z0-9_-]{43};/);
   });
 
-  it('concurrent refresh in the grace window returns an access token WITHOUT replacing the cookie', async () => {
+  it('rejects a request with neither Origin nor Referer → 403', async () => {
+    const res = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', 'refresh_token=abc')
+      .send({});
+    expect(res.status).toBe(403);
+    expect(repo.findRefreshTokenByHash).not.toHaveBeenCalled();
+  });
+
+  it('rejects Origin: null (sandboxed/opaque origins) → 403', async () => {
+    const res = await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Origin', 'null')
+      .set('Cookie', 'refresh_token=abc')
+      .send({});
+    expect(res.status).toBe(403);
+  });
+
+  it('falls back to an allowlisted Referer when Origin is absent; rejects foreign/invalid ones', async () => {
+    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(storedToken);
+    const ok = await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Referer', `${ORIGIN}/settings?tab=1`)
+      .set('Cookie', 'refresh_token=abc')
+      .send({});
+    expect(ok.status).toBe(204);
+    for (const referer of ['https://evil.example/x', 'not a url']) {
+      const bad = await request(app)
+        .post('/api/v1/auth/logout')
+        .set('Referer', referer)
+        .set('Cookie', 'refresh_token=abc')
+        .send({});
+      expect(bad.status).toBe(403);
+    }
+  });
+
+  it('concurrent refresh from the same client in the grace window → access token, cookie unchanged', async () => {
     vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue({
       ...storedToken,
       revokedAt: new Date(Date.now() - 1000),
       revokedReason: 'rotated',
+      replacedById: 't2',
     });
-    vi.mocked(repo.hasActiveTokenInFamily).mockResolvedValue(true);
+    vi.mocked(repo.findRefreshTokenSuccessor).mockResolvedValue({
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      ip: '127.0.0.1', // supertest's loopback client
+      userAgent: 'tab-test',
+    });
     const res = await request(app)
       .post('/api/v1/auth/refresh')
+      .set('Origin', ORIGIN)
+      .set('User-Agent', 'tab-test')
       .set('Cookie', 'refresh_token=old-token-value')
       .send({});
     expect(res.status).toBe(200);
     expect(res.headers['set-cookie']).toBeUndefined();
+
+    // Same replay from another client: reuse detected, session revoked, cookie cleared.
+    const replay = await request(app)
+      .post('/api/v1/auth/refresh')
+      .set('Origin', ORIGIN)
+      .set('User-Agent', 'attacker')
+      .set('Cookie', 'refresh_token=old-token-value')
+      .send({});
+    expect(replay.status).toBe(401);
+    expect(repo.revokeFamily).toHaveBeenCalledWith('fam-1', 'reuse_detected', expect.any(Date));
+    expect(cookieHeader(replay)).toMatch(/^refresh_token=;/);
   });
 
   it('failed refresh clears the cookie', async () => {
     vi.mocked(repo.findRefreshTokenByHash).mockResolvedValue(null);
     const res = await request(app)
       .post('/api/v1/auth/refresh')
+      .set('Origin', ORIGIN)
       .set('Cookie', 'refresh_token=unknown')
       .send({});
     expect(res.status).toBe(401);
@@ -223,7 +281,7 @@ describe('refresh / logout (cookie endpoints, CSRF-protected)', () => {
   });
 
   it('missing cookie → 401', async () => {
-    const res = await request(app).post('/api/v1/auth/refresh').send({});
+    const res = await request(app).post('/api/v1/auth/refresh').set('Origin', ORIGIN).send({});
     expect(res.status).toBe(401);
   });
 

@@ -39,8 +39,9 @@ function sendAuthResult(res: Response, result: AuthResult) {
 const ACCEPTED = { message: 'If the details are valid, you will receive an email shortly.' };
 
 /** Strict per-route limiter keyed by client IP + submitted email (separate budget per route). */
-const authLimit = () =>
+const authLimit = (name: string) =>
   createRateLimiter({
+    name: `auth-${name}`,
     windowMs: config.rateLimit.windowMs,
     limit: config.rateLimit.authMax,
     keyBy: (req) => {
@@ -54,7 +55,7 @@ export const authRouter = Router();
 
 authRouter.post(
   '/register',
-  authLimit(),
+  authLimit('register'),
   handler({ body: registerSchema }, async ({ body }, req, res) => {
     await auth.register(body, context(req));
     sendOk(res, ACCEPTED, 202);
@@ -63,7 +64,7 @@ authRouter.post(
 
 authRouter.post(
   '/login',
-  authLimit(),
+  authLimit('login'),
   handler({ body: loginSchema }, async ({ body }, req, res) => {
     sendAuthResult(res, await auth.login(body, context(req)));
   }),
@@ -110,7 +111,7 @@ authRouter.get('/me', authenticate, (req, res) => {
 
 authRouter.post(
   '/forgot-password',
-  authLimit(),
+  authLimit('forgot-password'),
   handler({ body: emailOnlySchema }, async ({ body }, req, res) => {
     await auth.forgotPassword(body.email, context(req));
     sendOk(res, ACCEPTED, 202);
@@ -119,7 +120,7 @@ authRouter.post(
 
 authRouter.post(
   '/reset-password',
-  authLimit(),
+  authLimit('reset-password'),
   handler({ body: resetPasswordSchema }, async ({ body }, req, res) => {
     await auth.resetPassword(body, context(req));
     clearRefreshCookie(res);
@@ -130,7 +131,7 @@ authRouter.post(
 authRouter.post(
   '/change-password',
   authenticate,
-  authLimit(),
+  authLimit('change-password'),
   handler({ body: changePasswordSchema }, async ({ body }, req, res) => {
     sendAuthResult(res, await auth.changePassword(requireAuth(req), body, context(req)));
   }),
@@ -138,7 +139,7 @@ authRouter.post(
 
 authRouter.post(
   '/verify-email',
-  authLimit(),
+  authLimit('verify-email'),
   handler({ body: verifyEmailSchema }, async ({ body }, req, res) => {
     await auth.verifyEmail(body.token, context(req));
     sendNoContent(res);
@@ -147,7 +148,7 @@ authRouter.post(
 
 authRouter.post(
   '/resend-verification',
-  authLimit(),
+  authLimit('resend-verification'),
   handler({ body: emailOnlySchema }, async ({ body }, _req, res) => {
     await auth.resendVerification(body.email);
     sendOk(res, ACCEPTED, 202);
