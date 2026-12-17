@@ -69,13 +69,15 @@ route(authRouter, {
   method: 'post',
   path: '/register',
   summary: 'Register a new account',
-  description: 'Enabled by AUTH_REGISTRATION_ENABLED. Enumeration-safe: always 202.',
+  description:
+    'Enumeration-safe: always 202 while enabled. 403 FORBIDDEN when AUTH_REGISTRATION_ENABLED=false.',
   tags: TAGS,
   auth: 'none',
   middleware: [authLimit('register')],
   rateLimited: true,
   request: { body: registerSchema },
   responses: accepted,
+  errors: [403],
   handle: async ({ body }, req, res) => {
     await auth.register(body, context(req));
     sendOk(res, ACCEPTED, 202);

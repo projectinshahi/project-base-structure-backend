@@ -999,7 +999,7 @@
     "/api/v1/auth/register": {
       "post": {
         "summary": "Register a new account",
-        "description": "Enabled by AUTH_REGISTRATION_ENABLED. Enumeration-safe: always 202.",
+        "description": "Enumeration-safe: always 202 while enabled. 403 FORBIDDEN when AUTH_REGISTRATION_ENABLED=false.",
         "tags": [
           "Auth"
         ],
@@ -1081,6 +1081,24 @@
                         "message": "Enter a valid email address"
                       }
                     ]
+                  },
+                  "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Authenticated but not allowed"
                   },
                   "requestId": "0193c1d2-7a5e-7c3b-9f00-123456789abc"
                 }
