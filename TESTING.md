@@ -41,15 +41,17 @@ npm run test:coverage                                 # report in coverage/index
 | File                     | Covers                                                                           |
 | ------------------------ | -------------------------------------------------------------------------------- |
 | `auth.int.test.ts`       | register, sign in, rotation and theft detection, revocation, reset, verification |
-| `database.int.test.ts`   | migrations, seed, constraints, transactions                                      |
+| `database.int.test.ts`   | migrations, seed, duplicate errors, transactions                                 |
 | `services.int.test.ts`   | user administration, last-administrator lock, files, notifications, audit log    |
-| `categories.int.test.ts` | ★ sample module: unique slug, search, filter, sorting                            |
+| `categories.int.test.ts` | ★ sample module: unique slug, search, filter, audit trail                        |
 
 **Guards.** The reset refuses to run unless `NODE_ENV=test`, the opt-in is set, the name contains `test`, the database differs from the one in `.env`, and it is empty or was created by an earlier test run ([details](docs/DATABASE.md#test-database-and-safety-guard)).
 
 **When Claude Code runs it:** Prisma may refuse `migrate reset` when an AI agent starts it, and asks for a person's consent. Run the command yourself in that case.
 
-> **Status in this starter:** the integration tests are written but have **not been run yet**, because no database has been connected. The first run in a new project is the first real proof of the database layer.
+> **Status in this starter (2026-12-19):** all 33 integration tests pass on PostgreSQL 17 in GitHub Actions ([run for commit `39dac78`](https://github.com/projectinshahi/project-base-structure-backend/actions/runs/50457263673)), after migrating and seeding an empty database. The first run failed one test and revealed a real bug: duplicate errors didn't name the field.
+>
+> **Not covered yet:** Neon with its connection pooler, a second seed run on the same data, sorting in SQL, and the `pgboss` job queue.
 
 ## What to test in a new module
 

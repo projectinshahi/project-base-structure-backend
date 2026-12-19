@@ -4,7 +4,7 @@ A reusable REST API to start new projects from: **Node.js 24, Express 5, TypeScr
 
 You get sign-in with refresh tokens, roles and permissions, user administration, file uploads, email, notifications, background jobs, an audit log and generated API documentation. Everything project-specific is configuration. It works with `company-frontend-starter`, or with any other client.
 
-> **Status.** The code, the unit and HTTP tests and the builds are verified. **Nothing has run against a real database yet**: migrations, the seed and the integration tests are ready and will run for the first time when you connect one ([TESTING.md](TESTING.md#integration-tests)).
+> **Status.** Unit and HTTP tests, builds, migrations, the seed and the integration tests pass; the last three ran on PostgreSQL 17 in GitHub Actions. **Not tried yet:** a Neon database and a deployment ([TESTING.md](TESTING.md#integration-tests)).
 
 ## Start here
 
