@@ -4,7 +4,7 @@ import { createApp } from '../../src/app.js';
 import { hashPassword } from '../../src/core/security/password.js';
 import { prisma } from '../../src/infrastructure/database/prisma.js';
 
-// Sample module against the real TEST database. NOT YET EXECUTED: pending a Neon TEST branch.
+// Sample module against the real TEST database.
 // Delete this file together with src/modules/categories.
 
 const app = createApp();

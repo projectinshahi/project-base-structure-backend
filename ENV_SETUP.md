@@ -34,7 +34,7 @@ How to configure this API: what every variable does, where its value comes from,
 npm run setup
 ```
 
-The script checks your Node version, creates `.env` from the template and asks for the app name, the frontend URL and the database URLs. Press Enter to skip a question; you can edit `.env` later.
+The script checks your Node version, creates `.env` from the template and asks for the app name, the frontend URL, the database URLs and the first administrator's email. It also offers to create `.env.test`, which you need only for the integration tests. Press Enter to skip a question; you can edit `.env` later.
 
 It is safe to run again at any time: it only **adds missing keys** and never changes or prints an existing value. Run it after pulling changes that add new variables.
 
@@ -84,12 +84,12 @@ Used by: everything.
 
 Used by: every endpoint except `/health`, plus migrations and the seed. See the [Neon guide](#guide-neon-postgresql).
 
-| Variable              | Required | Default / example                                              | What it does and where to get it                                                                     | Development → production                                   | If missing or wrong                                                                           |
-| --------------------- | -------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`        | **yes**  | `postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=verify-full` | Connection the running API uses. Neon: the **pooled** string (host contains `-pooler`).              | `dev` branch → production branch. Never the same database. | Missing → does not start. Unreachable → starts, `/health/ready` and data endpoints answer 503 |
-| `DIRECT_URL`          | no       | same format, host **without** `-pooler`                        | Connection for migrations, the seed command, Prisma Studio and pg-boss. Neon: the **direct** string. | As above                                                   | Empty → `DATABASE_URL` is used. On Neon, migrations through the pooler can fail               |
-| `DATABASE_POOL_MAX`   | no       | `10` (1–100)                                                   | Most open connections per running instance                                                           | Instances × this value must stay below the server's limit  | Too low → slow under load. Too high → the database refuses connections                        |
-| `SHADOW_DATABASE_URL` | no       | _(empty)_                                                      | A second, **empty** database for `migrate dev`, only when Prisma may not create its own              | Development only                                           | `migrate dev` reports that it can't create the shadow database                                |
+| Variable              | Required | Default / example                                              | What it does and where to get it                                                        | Development → production                                   | If missing or wrong                                                                           |
+| --------------------- | -------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`        | **yes**  | `postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=verify-full` | Connection the running API uses. Neon: the **pooled** string (host contains `-pooler`). | `dev` branch → production branch. Never the same database. | Missing → does not start. Unreachable → starts, `/health/ready` and data endpoints answer 503 |
+| `DIRECT_URL`          | no       | same format, host **without** `-pooler`                        | Connection for migrations, Prisma Studio and pg-boss. Neon: the **direct** string.      | As above                                                   | Empty → `DATABASE_URL` is used. On Neon, migrations through the pooler can fail               |
+| `DATABASE_POOL_MAX`   | no       | `10` (1–100)                                                   | Most open connections per running instance                                              | Instances × this value must stay below the server's limit  | Too low → slow under load. Too high → the database refuses connections                        |
+| `SHADOW_DATABASE_URL` | no       | _(empty)_                                                      | A second, **empty** database for `migrate dev`, only when Prisma may not create its own | Development only                                           | `migrate dev` reports that it can't create the shadow database                                |
 
 ### HTTP and security
 
@@ -187,7 +187,7 @@ Read only by `npm run db:seed` and `npm run db:seed:prod`.
 | Variable              | Required                   | Default / example   | What it does and where to get it                                        | Development → production                                 | If missing or wrong                                                        |
 | --------------------- | -------------------------- | ------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `SEED_ADMIN_EMAIL`    | together with the password | `admin@example.com` | Email of the first administrator. You choose it.                        | A real inbox                                             | Both empty → no administrator is created (there is **no default account**) |
-| `SEED_ADMIN_PASSWORD` | together with the email    | _(12+ characters)_  | First password. Not stored anywhere else; the seed refuses weak values. | **Remove it after the first seed**                       | Only one of the two set → the seed stops with an error                     |
+| `SEED_ADMIN_PASSWORD` | together with the email    | _(12+ characters)_  | First password. Not stored anywhere else; the seed refuses weak values. | **Remove it and the email after the first seed**         | Only one of the two set → the seed stops with an error                     |
 | `SEED_ADMIN_NAME`     | no                         | `Administrator`     | Display name                                                            | —                                                        | —                                                                          |
 | `SEED_SAMPLE_DATA`    | no                         | `true`              | Adds sample records (25 categories)                                     | Ignored in production: sample data is never seeded there | —                                                                          |
 
@@ -219,7 +219,7 @@ Neon is hosted PostgreSQL. You don't need to install a database or Docker.
 
 **Good to know:** on small plans Neon pauses an idle database. The first request after a pause takes a moment longer.
 
-Another provider works too (RDS, Supabase, Render, Cloud SQL, self-hosted PostgreSQL 15+). Set `DATABASE_URL` and leave `DIRECT_URL` empty unless the provider also uses a pooler.
+Another provider works too (RDS, Supabase, Render, Cloud SQL, self-hosted PostgreSQL 15+). Set `DATABASE_URL` and delete the example value of `DIRECT_URL`, so that the line reads `DIRECT_URL=`. Fill it in only if the provider also uses a pooler.
 
 ## Guide: Prisma
 

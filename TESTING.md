@@ -15,7 +15,7 @@ They live next to the code (`*.test.ts`) and run in seconds without a database, 
 npm test                                              # all
 npm run test:watch                                    # re-run on change
 npx vitest run --project unit src/modules/users       # one folder
-npx vitest run --project unit -t "last administrator" # by name
+npx vitest run --project unit -t "last active administrator" # by name
 npm run test:coverage                                 # report in coverage/index.html
 ```
 

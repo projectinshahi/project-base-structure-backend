@@ -115,12 +115,12 @@ users ─┬─< user_roles >─── roles ───< role_permissions >──
 
 ## Migrations
 
-| Situation                                     | Command                                                                              |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Change the schema in development              | edit `prisma/schema.prisma` → `npm run db:migrate:dev -- --name <change>`            |
-| Write SQL by hand (data migration, extension) | `npm run db:migrate:create -- --name <change>` → edit SQL → `npm run db:migrate:dev` |
-| Apply in CI / staging / production            | `npm run db:migrate:deploy` (never `migrate dev` or `reset`)                         |
-| Check state                                   | `npm run db:migrate:status`                                                          |
+| Situation                                     | Command                                                                                           |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Change the schema in development              | edit `prisma/schema.prisma` → `npm run db:migrate:dev -- --name <change>` → `npm run db:generate` |
+| Write SQL by hand (data migration, extension) | `npm run db:migrate:create -- --name <change>` → edit SQL → `npm run db:migrate:dev`              |
+| Apply in CI / staging / production            | `npm run db:migrate:deploy` (never `migrate dev` or `reset`)                                      |
+| Check state                                   | `npm run db:migrate:status`                                                                       |
 
 **Rules:**
 
@@ -144,7 +144,7 @@ It creates 11 tables, 2 enums, 26 indexes and 12 foreign keys.
 npx prisma migrate diff --from-schema <previous schema.prisma> --to-schema prisma/schema.prisma --script
 ```
 
-Neither migration has **been applied to a real database yet**. That happens with `npm run db:migrate:deploy` once a database is connected. With `JOBS_DRIVER=pgboss`, pg-boss creates and migrates its own `pgboss` schema on first start (not managed by Prisma).
+Both migrations run on an empty PostgreSQL 17 in CI. Your own database gets them with `npm run db:migrate:deploy`. With `JOBS_DRIVER=pgboss`, pg-boss creates and migrates its own `pgboss` schema on first start (not managed by Prisma).
 
 **Verify migrations match the schema** (needs a shadow DB):
 
@@ -164,7 +164,7 @@ SHADOW_DATABASE_URL=<empty db> npx prisma migrate diff \
    - Created only when **both** `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` are set. There are **no default credentials**.
    - The password must be at least 12 characters and not obviously weak.
    - An existing user's password is never changed.
-   - Remove `SEED_ADMIN_PASSWORD` from the environment after the first seed.
+   - Remove both variables from the environment after the first seed. With only one set, the seed stops with an error.
 3. **Sample data, development only.** Module `seedSampleData` hooks (e.g. 25 sample categories) run when `SEED_SAMPLE_DATA=true`. They are **never** run in production.
 
 ## Transactions and the database service

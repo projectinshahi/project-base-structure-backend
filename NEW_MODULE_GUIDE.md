@@ -121,6 +121,8 @@ export const modules: readonly AppModule[] = [
 
 The module is now available at `/api/v1/brands`.
 
+`brand.seed.ts` still holds the sample categories ("Electronics", …). Replace them with your own examples, or delete the file and its line in `index.ts`.
+
 ```bash
 npm run db:seed          # stores the new permissions; needs your dev database
 npm run openapi:export   # updates openapi/openapi.json; commit it

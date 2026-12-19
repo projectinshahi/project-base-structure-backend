@@ -38,8 +38,8 @@ Day-to-day work in this repository. First time here? Do [NEW_PROJECT_SETUP.md](N
 | Pull a teammate's changes        | `git pull`, `npm ci`, `npm run setup` (new variables), `npm run db:migrate:deploy`, `npm run db:seed`                                                                                               |
 | Add an endpoint                  | [NEW_MODULE_GUIDE.md](NEW_MODULE_GUIDE.md#5-routes-brandroutests)                                                                                                                                   |
 | Add a module                     | [NEW_MODULE_GUIDE.md](NEW_MODULE_GUIDE.md)                                                                                                                                                          |
-| Add a column                     | `schema.prisma` → `db:migrate:dev` → add it to the repository's `select`, the schemas and the service → `openapi:export`                                                                            |
-| Add a permission                 | `*.permissions.ts` → use it in `route()` → `npm run db:seed`                                                                                                                                        |
+| Add a column                     | `schema.prisma` → `db:migrate:dev` → `db:generate` → add it to the repository's `select`, the schemas and the service → `openapi:export`                                                            |
+| Add a permission                 | `*.permissions.ts` → use it in `route()` → `npm run db:seed` → `npm run openapi:export`                                                                                                             |
 | Add an environment variable      | `src/config/env.ts` → `src/config/index.ts` → `.env.example` → [ENV_SETUP.md](ENV_SETUP.md)                                                                                                         |
 | Protect an endpoint              | `auth: 'bearer'` and `permissions: [...]` in `route()`                                                                                                                                              |
 | Return an error                  | `throw AppError.conflict('…', [{ field: 'name', message: '…' }])`                                                                                                                                   |
@@ -104,7 +104,7 @@ cd acme-api && claude
 | when Claude finishes       | `on-stop.mjs`         | If code changed: type check and the tests related to the changed files                   |
 
 - Claude Code asks you to trust the folder the first time. Read `.claude/` before you agree, as with any repository.
-- Turn the formatting and test hooks off for a session with `CLAUDE_HOOKS=off claude`. Secret protection stays on.
+- Turn the formatting and test hooks off for one session with `CLAUDE_HOOKS=off claude`, or for good, only for you, with `{ "env": { "CLAUDE_HOOKS": "off" } }` in `.claude/settings.local.json`. Secret protection stays on.
 - Personal settings belong in `.claude/settings.local.json`, which Git ignores.
 - The hooks are a safety net, not a security boundary. Keep production secrets off development machines.
 

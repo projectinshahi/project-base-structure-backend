@@ -15,9 +15,24 @@ You need: [Git](https://git-scm.com), [nvm](https://github.com/nvm-sh/nvm) (Wind
 
 ### 1. Create two repositories from the templates
 
-On GitHub, open `company-backend-starter` → **Use this template → Create a new repository**. Name it, for example, `acme-api`, and make it private. Do the same with `company-frontend-starter`, for example `acme-web`.
+On GitHub, open [project-base-structure-backend](https://github.com/projectinshahi/project-base-structure-backend) → **Use this template → Create a new repository**. Name it, for example, `acme-api`, and make it private. Do the same with [project-base-structure-frontend](https://github.com/projectinshahi/project-base-structure-frontend), for example `acme-web`. A 404 page means your account has no access yet; ask the owner of the repositories.
 
 **Expected:** two new private repositories with one commit each.
+
+**No "Use this template" button?** The template option isn't switched on yet. Create two empty private repositories on GitHub and start from copies without the old history:
+
+```bash
+mkdir acme && cd acme
+git clone https://github.com/projectinshahi/project-base-structure-backend.git acme-api
+git clone https://github.com/projectinshahi/project-base-structure-frontend.git acme-web
+for app in acme-api acme-web; do
+  (cd $app && rm -rf .git && git init -b main && git add . &&
+    git commit -m "chore: start from the company starter" &&
+    git remote add origin https://github.com/<your-org>/$app.git && git push -u origin main)
+done
+```
+
+Then continue with step 3.
 
 ### 2. Clone both, side by side
 
@@ -38,7 +53,7 @@ nvm use
 node -v
 ```
 
-**Expected:** `v24.…`. `nvm use` affects this terminal only, so run it in every new terminal, in both folders.
+**Expected:** `v24.…`. `nvm use` affects this terminal only, so run it in every new terminal, in both folders. On Windows, run all commands in Git Bash, and use `nvm install 24` and `nvm use 24`: nvm-windows doesn't read `.nvmrc`.
 
 ### 4. Install the dependencies
 
@@ -56,7 +71,7 @@ cd ../acme-api && npm run setup -- --name=acme-api     # API
 cd ../acme-web && npm run setup                        # WEB
 ```
 
-The backend script creates `.env`, generates the JWT secret, and asks for the app name, the URLs and the first administrator's email. Press Enter to skip anything you don't have yet. The frontend script creates `.env.local`.
+The backend script creates `.env`, generates the JWT secret, and asks for the app name, the URLs and the first administrator's email. Answer `N` to the question about `.env.test`; only the integration tests need it. Press Enter to skip anything you don't have yet. The frontend script creates `.env.local`.
 
 **Expected (API):** `✔ .env created; wrote: …`, and warnings such as `⚠ .env: DATABASE_URL still needs a real value`. Secrets are never printed. **Expected (WEB):** `✔ Created .env.local from .env.example`.
 
@@ -78,6 +93,7 @@ Every variable is explained in `ENV_SETUP.md` of each repository. The defaults s
 3. Test it:
 
 ```bash
+cd ../acme-api
 npm run db:migrate:status      # API
 ```
 
@@ -116,7 +132,7 @@ SEED_ADMIN_PASSWORD=<a long random password>
 npm run db:seed                # API
 ```
 
-**Expected:** the log contains `Initial admin ensured` with `created: true`. Then **remove `SEED_ADMIN_PASSWORD` from `.env`** once you have signed in and stored it in your password manager.
+**Expected:** the log contains `Initial admin ensured` with `created: true`. Once you have signed in and stored the password in your password manager, **empty both `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in `.env`**. With only one of them set, every later seed stops with an error.
 
 ### 11. Start both apps
 
@@ -167,7 +183,7 @@ npm run test:e2e               # WEB: browser tests
 
 **Expected:** everything passes. These checks use no database. For the tests that do, see [TESTING.md](TESTING.md#integration-tests).
 
-To try the production builds locally: `npm run build && npm start` in each folder.
+To try the production builds locally, stop both `npm run dev` first, then run `npm run build && npm start` in each folder.
 
 ### 16. If something goes wrong
 
@@ -208,8 +224,8 @@ Pick the combination that fits your project in [ENV_SETUP.md → JWT and authent
 
 ### Add roles and permissions
 
-- **A role:** in the app under **Roles → Add role**. No code needed.
-- **A permission:** declare it in the module's `*.permissions.ts`, use it in `route({ permissions: […] })`, then run `npm run db:seed`. It belongs to `admin` at once and can be given to other roles.
+- **A role:** in the app under **Roles → Create role**. No code needed.
+- **A permission:** declare it in the module's `*.permissions.ts`, use it in `route({ permissions: […] })`, then run `npm run db:seed` and `npm run openapi:export`. It belongs to `admin` at once and can be given to other roles.
 
 ### Add endpoints and modules
 
@@ -247,6 +263,8 @@ Keep Category until you have built your first own module from it. Then remove it
      npm run db:migrate:dev -- --name remove_categories
      ```
 
+     Prisma warns that the table contains data. Confirm, if you no longer need the sample categories.
+
    - **No database has ever been migrated** with this project: replace the starter's migrations with one clean initial migration. This needs no database.
 
      ```bash
@@ -277,7 +295,7 @@ Keep Category until you have built your first own module from it. Then remove it
 - [ ] Real email works: you received a password-reset link
 - [ ] Sign-up is configured the way you want it, in both repositories
 - [ ] Files survive a redeploy (S3 or a persistent disk)
-- [ ] `SEED_ADMIN_PASSWORD` is removed from every environment
+- [ ] `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` are removed from every environment
 - [ ] Integration tests passed against a test database ([TESTING.md](TESTING.md#integration-tests))
 - [ ] `TRUST_PROXY` is checked: the audit log shows your real IP address ([DEPLOYMENT.md](DEPLOYMENT.md#trust_proxy))
 - [ ] The database has backups or point-in-time restore, and you have tried a restore

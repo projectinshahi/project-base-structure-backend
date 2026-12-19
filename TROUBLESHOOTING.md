@@ -35,17 +35,18 @@ Find the message you see. Every error answer contains a `requestId`; search for 
 
 ## Signing in
 
-| Message or symptom                                     | Cause                                                            | Fix                                                                                                                  |
-| ------------------------------------------------------ | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `401 Invalid email or password` for the administrator  | The account doesn't exist, or has another password               | Was the seed run with both `SEED_ADMIN_*` values? The seed never changes an existing password: use "Forgot password" |
-| Seed: `… already exists but its email is not verified` | Someone signed up with that address                              | Verify or delete that account, or choose another `SEED_ADMIN_EMAIL`                                                  |
-| Seed: `is too weak`                                    | Password contains a common word such as `password`               | Use a generated password                                                                                             |
-| Signed out after every reload                          | The refresh cookie isn't stored or sent                          | Locally leave `COOKIE_SECURE` empty. Use one address: `localhost` **or** `127.0.0.1`, not both                       |
-| `403 Request origin is missing or not allowed`         | The browser's address is not `FRONTEND_URL` or in `CORS_ORIGINS` | Set it exactly: scheme, host and port                                                                                |
-| `403 EMAIL_NOT_VERIFIED`                               | `AUTH_EMAIL_VERIFICATION=required`                               | Open the link in the email. In development it is in the API's terminal                                               |
-| `429 RATE_LIMITED`                                     | More than 10 attempts in 15 minutes                              | Wait, or restart the API locally (the counter is in memory)                                                          |
-| All users get `429` together in production             | `TRUST_PROXY` too low: everyone looks like one client            | [DEPLOYMENT.md → TRUST_PROXY](DEPLOYMENT.md#trust_proxy)                                                             |
-| `403 FORBIDDEN` although the role has the permission   | The permission isn't in the database yet                         | `npm run db:seed` after adding permissions                                                                           |
+| Message or symptom                                                    | Cause                                                            | Fix                                                                                                                  |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `401 Invalid email or password` for the administrator                 | The account doesn't exist, or has another password               | Was the seed run with both `SEED_ADMIN_*` values? The seed never changes an existing password: use "Forgot password" |
+| Seed: `SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must be set together` | Only one of them was removed                                     | Empty both. The administrator account stays                                                                          |
+| Seed: `… already exists but its email is not verified`                | Someone signed up with that address                              | Verify or delete that account, or choose another `SEED_ADMIN_EMAIL`                                                  |
+| Seed: `is too weak`                                                   | Password contains a common word such as `password`               | Use a generated password                                                                                             |
+| Signed out after every reload                                         | The refresh cookie isn't stored or sent                          | Locally leave `COOKIE_SECURE` empty. Use one address: `localhost` **or** `127.0.0.1`, not both                       |
+| `403 Request origin is missing or not allowed`                        | The browser's address is not `FRONTEND_URL` or in `CORS_ORIGINS` | Set it exactly: scheme, host and port                                                                                |
+| `403 EMAIL_NOT_VERIFIED`                                              | `AUTH_EMAIL_VERIFICATION=required`                               | Open the link in the email. In development it is in the API's terminal                                               |
+| `429 RATE_LIMITED`                                                    | More than 10 attempts in 15 minutes                              | Wait, or restart the API locally (the counter is in memory)                                                          |
+| All users get `429` together in production                            | `TRUST_PROXY` too low: everyone looks like one client            | [DEPLOYMENT.md → TRUST_PROXY](DEPLOYMENT.md#trust_proxy)                                                             |
+| `403 FORBIDDEN` although the role has the permission                  | The permission isn't in the database yet                         | `npm run db:seed` after adding permissions                                                                           |
 
 ## Email and files
 

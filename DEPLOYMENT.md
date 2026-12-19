@@ -59,7 +59,7 @@ Pre-deploy commands need a paid instance type. On a free one, run the two comman
 
 ### 3. First administrator
 
-Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in Render, deploy once, sign in, then **delete `SEED_ADMIN_PASSWORD`**.
+Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in Render, deploy once, sign in, then **delete both**. If only one is left, the seed and with it the next deployment fails.
 
 ### 4. Frontend
 
