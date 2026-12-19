@@ -12,7 +12,7 @@ for f in src/modules/brands/category.*; do mv "$f" "${f/category./brand.}"; done
 perl -pi -e 's/categories/brands/g; s/Categories/Brands/g; s/CATEGORIES/BRANDS/g; s/category/brand/g; s/Category/Brand/g; s/CATEGORY/BRAND/g' src/modules/brands/*
 ```
 
-(On Windows use Git Bash.) Then go through the steps below and adapt each file. Delete the "SAMPLE MODULE" comment in `index.ts` and the word `(sample)` in `TAGS`.
+(On Windows use Git Bash.) Run `npm run format` afterwards, because the new names change the line lengths. Then go through the steps below and adapt each file. Delete the "SAMPLE MODULE" comment in `index.ts` and the word `(sample)` in `TAGS`.
 
 ## 1. Table
 
