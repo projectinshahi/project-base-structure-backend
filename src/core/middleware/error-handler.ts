@@ -1,28 +1,72 @@
 import type { ErrorRequestHandler } from 'express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
+import { Prisma } from '../../generated/prisma/client.js';
 import type { Logger } from '../../infrastructure/logger/logger.js';
 import type { ErrorBody } from '../http/api-response.js';
 import { AppError, ErrorCode } from '../http/app-error.js';
 
+/** The parts of a P2002 we rely on. Anything else Prisma may send is treated as "fields unknown". */
+const uniqueViolationMeta = z.object({
+  modelName: z.string(),
+  driverAdapterError: z.object({
+    cause: z.object({
+      table: z.string().optional(),
+      constraint: z.object({
+        index: z.string().optional(),
+        fields: z.array(z.string()).optional(),
+      }),
+    }),
+  }),
+});
+
+/** "avatar_file_id" and "avatarFileId" become equal, so columns can be compared with fields. */
+const normalize = (name: string) => name.replaceAll('_', '').toLowerCase();
+
+/** Every way to write `target` as a sequence of different fields. */
+function splitIntoFields(target: string, fields: string[]): string[][] {
+  if (target === '') return [[]];
+  return fields
+    .filter((field) => target.startsWith(normalize(field)))
+    .flatMap((field) =>
+      splitIntoFields(
+        target.slice(normalize(field).length),
+        fields.filter((other) => other !== field),
+      ).map((rest) => [field, ...rest]),
+    );
+}
+
 /**
- * Fields of a unique violation. With Prisma 7's `pg` adapter the error carries the constraint's
- * index name ("users_email_key"), not the columns, so the column is taken from Prisma's naming
- * convention: <table>_<columns>_key. A multi-column key comes back as one joined name.
+ * Application field names of a unique violation, or [] when they can't be told for certain.
+ *
+ * PostgreSQL reports the constraint's name, not its columns, and Prisma passes on just that:
+ * `cause.table` ("files"), `cause.constraint.index` ("files_driver_key_key") and `modelName`, the
+ * model owning the table (also in nested writes). Prisma names constraints <table>_<columns>_key,
+ * so the columns are found by matching the middle part with the model's fields. Only names from
+ * the model are ever returned: constraint, table and unmatched column names stay internal.
  */
 function uniqueViolationFields(meta: unknown): string[] {
-  const { table, driverAdapterError } = (meta ?? {}) as {
-    table?: string;
-    driverAdapterError?: { cause?: { constraint?: { index?: string; fields?: string[] } } };
-  };
-  const constraint = driverAdapterError?.cause?.constraint;
-  const index = constraint?.index;
-  const columns =
-    constraint?.fields ??
-    (table && index?.startsWith(`${table}_`) && index.endsWith('_key')
-      ? [index.slice(table.length + 1, -'_key'.length)]
-      : []);
-  return columns.map((c) => c.replace(/_([a-z])/g, (_m, letter: string) => letter.toUpperCase()));
+  const parsed = uniqueViolationMeta.safeParse(meta);
+  if (!parsed.success) return [];
+  const { modelName, driverAdapterError } = parsed.data;
+  const { table, constraint } = driverAdapterError.cause;
+
+  const fieldEnum = (Prisma as Record<string, unknown>)[`${modelName}ScalarFieldEnum`];
+  const modelFields = Object.keys(fieldEnum ?? {});
+
+  if (constraint.fields) {
+    const found = constraint.fields.map((column) =>
+      modelFields.find((field) => normalize(field) === normalize(column)),
+    );
+    return found.every((field) => field !== undefined) ? found : [];
+  }
+
+  const { index } = constraint;
+  if (!table || !index?.startsWith(`${table}_`) || !index.endsWith('_key')) return [];
+  const columns = index.slice(table.length + 1, -'_key'.length);
+  const matches = splitIntoFields(normalize(columns), modelFields);
+  // Two readings, e.g. "user_name" as userName or as user + name: naming none beats a wrong one.
+  return matches.length === 1 ? (matches[0] ?? []) : [];
 }
 
 /** Converts any thrown value into an AppError. Pure — unit tested. */

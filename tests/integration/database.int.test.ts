@@ -57,4 +57,21 @@ describe('database (integration — requires TEST database)', () => {
     const error: unknown = await prisma.role.create({ data: { name } }).catch((e: unknown) => e);
     expect(toAppError(error)).toMatchObject({ status: 409, details: [{ field: 'name' }] });
   });
+
+  it('a real composite unique violation names every field', async () => {
+    const data = {
+      driver: 'local',
+      key: probe('tx-dup'),
+      originalName: 'a.png',
+      mimeType: 'image/png',
+      size: 1,
+    };
+    const { id } = await prisma.file.create({ data });
+    const error: unknown = await prisma.file.create({ data }).catch((e: unknown) => e);
+    await prisma.file.delete({ where: { id } });
+    expect(toAppError(error)).toMatchObject({
+      status: 409,
+      details: [{ field: 'driver' }, { field: 'key' }],
+    });
+  });
 });
