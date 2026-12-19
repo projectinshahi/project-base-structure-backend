@@ -230,7 +230,7 @@ model File {
 
 // ───────────────────────── SAMPLE MODULE: categories ─────────────────────────
 // Remove this block (plus src/modules/categories) to drop the sample module.
-// See docs/NEW_PROJECT.md → "Removing the sample module".
+// See NEW_PROJECT_SETUP.md → "Remove the sample module".
 
 model Category {
   id          String   @id @default(uuid(7)) @db.Uuid

@@ -93,7 +93,7 @@ describe('auth (integration — requires TEST database)', () => {
       .set('Authorization', `Bearer ${login.body.data.accessToken as string}`)
       .expect(200);
     expect(me.body.data).toMatchObject({ email, emailVerified: true, roles: ['user'] });
-    expect(me.body.data.permissions).toContain('categories:read');
+    expect(me.body.data.permissions).toContain('files:upload');
   });
 
   it('duplicate registration is indistinguishable and creates nothing', async () => {

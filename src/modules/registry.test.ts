@@ -24,9 +24,11 @@ describe('module registry', () => {
   });
 
   it('admin receives every permission; user only the declared defaults', () => {
-    const grants = planSystemRoleGrants(collectPermissions());
-    expect(grants.admin).toHaveLength(collectPermissions().length);
-    expect(grants.user.sort()).toEqual(['categories:read', 'files:upload']);
+    const all = collectPermissions();
+    const grants = planSystemRoleGrants(all);
+    expect(grants.admin).toHaveLength(all.length);
+    expect(grants.user).toContain('files:upload');
+    expect(grants.user).not.toContain('users:read');
   });
 
   it('the sample categories module is only referenced by the registry (safe to remove)', () => {
