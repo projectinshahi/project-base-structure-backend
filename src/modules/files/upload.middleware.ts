@@ -24,6 +24,7 @@ export function acceptUploads(options: {
   mkdirSync(TMP_DIR, { recursive: true, mode: 0o700 });
   const parser = multer({
     storage: multer.diskStorage({ destination: TMP_DIR }),
+    defParamCharset: 'utf8', // browsers send file names as UTF-8
     limits: {
       fileSize: options.maxFileSize,
       files: options.maxFiles,

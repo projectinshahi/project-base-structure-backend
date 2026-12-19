@@ -1,5 +1,19 @@
-import { describe, expect, it } from 'vitest';
-import { sanitizeMetadata } from './audit.service.js';
+import { describe, expect, it, vi } from 'vitest';
+import type { DbClient } from '../../infrastructure/database/prisma.js';
+import { recordAudit, sanitizeMetadata } from './audit.service.js';
+
+const prisma = vi.hoisted(() => ({
+  auditLog: { create: vi.fn().mockRejectedValue(new Error('db down')) },
+}));
+vi.mock('../../infrastructure/database/prisma.js', () => ({ prisma }));
+
+describe('recordAudit failures', () => {
+  it('never break the operation, unless the record is part of a transaction', async () => {
+    await expect(recordAudit({ action: 'x.y' })).resolves.toBeUndefined();
+    const tx = { ...prisma } as unknown as DbClient;
+    await expect(recordAudit({ action: 'x.y' }, tx)).rejects.toThrow('db down');
+  });
+});
 
 describe('sanitizeMetadata (audit logs never store credentials or raw tokens)', () => {
   it('redacts sensitive keys at any depth and keeps the rest', () => {

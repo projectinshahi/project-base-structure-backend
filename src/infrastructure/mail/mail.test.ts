@@ -25,6 +25,12 @@ describe('templates', () => {
     expect(mail.sensitive).toBeUndefined();
   });
 
+  it('leave out a name that looks like a link', () => {
+    expect(emails.greeting('Ada Lovelace')).toBe('Hi Ada Lovelace,');
+    for (const name of ['Claim at https://evil.example/x', 'visit evil.example', 'a@evil.example'])
+      expect(emails.greeting(name)).toBe('Hi,');
+  });
+
   it('mark link-carrying emails sensitive and link to the frontend', () => {
     for (const mail of [
       emails.verificationEmail(user, 'tok_123'),

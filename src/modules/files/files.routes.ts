@@ -145,6 +145,7 @@ route(filesRouter, {
       await pipeline(content.stream, res);
     } catch (err) {
       if (err instanceof StorageObjectNotFoundError) throw AppError.notFound('File');
+      if (res.destroyed) return; // the client cancelled the download
       throw err;
     }
   },

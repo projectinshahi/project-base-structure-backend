@@ -6,7 +6,13 @@ import { logger } from './infrastructure/logger/logger.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
-const server = createApp().listen(config.app.port, config.app.host, () => {
+const server = createApp().listen(config.app.port, config.app.host, (listenError) => {
+  if (listenError) {
+    // Express 5 reports "port in use" and similar here instead of throwing.
+    logger.fatal({ err: listenError }, 'Could not start the server');
+    process.exitCode = 1;
+    return;
+  }
   logger.info(
     { port: config.app.port, env: config.env },
     `${config.app.name} API listening on http://${config.app.host}:${config.app.port}`,

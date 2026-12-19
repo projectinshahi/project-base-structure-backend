@@ -179,11 +179,18 @@ describe('create user', () => {
     expect(vi.mocked(repo.createUser).mock.calls[0]?.[0].roleIds).toEqual([USER_ROLE.id]);
   });
 
-  it('with a password: no token, plain welcome email', async () => {
+  it('with a password and a confirmed email: no token, plain welcome email', async () => {
     vi.mocked(repo.findRolesWithPermissions).mockResolvedValue([USER_ROLE]);
-    await users.createUser({ ...input, password: 'correct horse battery' }, admin, ctx);
+    const confirmed = { ...input, password: 'correct horse battery', emailVerified: true };
+    await users.createUser(confirmed, admin, ctx);
     expect(issueVerificationToken).not.toHaveBeenCalled();
     expect(vi.mocked(queueMail).mock.calls[0]?.[0].sensitive).toBeUndefined();
+  });
+
+  it('with a password but an unconfirmed email: also sends the confirmation link', async () => {
+    vi.mocked(repo.findRolesWithPermissions).mockResolvedValue([USER_ROLE]);
+    await users.createUser({ ...input, password: 'correct horse battery' }, admin, ctx);
+    expect(vi.mocked(issueVerificationToken).mock.calls[0]?.[0].type).toBe('EMAIL_VERIFICATION');
   });
 
   it('explicit roles need users:assign-roles and pass the escalation guard', async () => {

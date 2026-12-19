@@ -30,6 +30,8 @@ async function main() {
 main()
   .catch((err: unknown) => {
     logger.error({ err }, 'Seed failed');
+    // eslint-disable-next-line no-console -- the logger is silent in tests
+    if (config.isTest) console.error('Seed failed:', err);
     process.exitCode = 1;
   })
   .finally(() => disconnectDatabase());

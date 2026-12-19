@@ -45,7 +45,8 @@ export interface AuditEntry {
 
 /**
  * Appends an audit record. Failures are logged and swallowed so auditing can never break the
- * business operation (pass `db` = a transaction client to make the record part of it).
+ * business operation. Pass `db` = a transaction client to make the record part of it: then a
+ * failure rolls the whole transaction back, because PostgreSQL has already aborted it.
  */
 export async function recordAudit(entry: AuditEntry, db: DbClient = prisma): Promise<void> {
   try {
@@ -64,6 +65,7 @@ export async function recordAudit(entry: AuditEntry, db: DbClient = prisma): Pro
       },
     });
   } catch (err) {
+    if (db !== prisma) throw err;
     logger.error({ err, action: entry.action }, 'Failed to write audit log');
   }
 }

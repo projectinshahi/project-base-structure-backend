@@ -255,6 +255,14 @@ describe('downloads', () => {
     expect(res.status).toBe(404);
   });
 
+  it('keeps non-ASCII file names intact', async () => {
+    await request(app)
+      .post('/api/v1/files')
+      .set('Authorization', await bearer())
+      .attach('files', PNG, 'résumé-日本.png');
+    expect(vi.mocked(filesRepo.createFile).mock.calls[0]?.[0].originalName).toBe('résumé-日本.png');
+  });
+
   it('downloads non-images as attachments', async () => {
     await request(app)
       .post('/api/v1/files')

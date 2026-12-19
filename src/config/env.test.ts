@@ -32,6 +32,17 @@ describe('parseEnv', () => {
     ).not.toThrow();
   });
 
+  it('treats an empty DIRECT_URL as not set', () => {
+    expect(parseEnv({ ...base, DIRECT_URL: '' }).DIRECT_URL).toBeUndefined();
+  });
+
+  it('rejects values that would be dangerous', () => {
+    expect(() => parseEnv({ ...base, AUTH_DEFAULT_ROLE: 'admin' })).toThrow(/AUTH_DEFAULT_ROLE/);
+    expect(() => parseEnv({ ...base, FRONTEND_URL: 'javascript:alert(1)' })).toThrow(
+      /FRONTEND_URL/,
+    );
+  });
+
   it('requires secure cookies in production', () => {
     const prod = { ...base, NODE_ENV: 'production', JWT_ACCESS_SECRET: 'k'.repeat(40) };
     expect(() => parseEnv(prod)).not.toThrow();

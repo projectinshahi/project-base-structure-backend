@@ -27,7 +27,12 @@ export interface StorageDriver {
   /** Removes the object. Missing objects are not an error (idempotent). */
   delete(key: string, contentType: string): Promise<void>;
   /** Local: a stream to send. Remote: a URL to redirect to (short-lived signed URL for S3). */
-  download(key: string, contentType: string): Promise<{ stream: Readable } | { url: string }>;
+  download(
+    key: string,
+    contentType: string,
+    /** Content-Disposition for drivers that redirect (S3); ignored by the others. */
+    disposition?: string,
+  ): Promise<{ stream: Readable } | { url: string }>;
 }
 
 export class StorageObjectNotFoundError extends Error {

@@ -156,7 +156,10 @@ function renamePackage(name: string) {
 }
 
 function npmRun(script: string) {
-  const r = spawnSync('npm', ['run', script], { stdio: 'inherit' });
+  const r = spawnSync('npm', ['run', script], {
+    stdio: 'inherit',
+    shell: process.platform === 'win32', // npm is a .cmd file there
+  });
   if (r.status !== 0) throw new Error(`npm run ${script} failed`);
 }
 

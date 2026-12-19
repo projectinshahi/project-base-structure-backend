@@ -129,13 +129,17 @@ describe('S3 driver', () => {
 
   it('downloads through a short-lived pre-signed URL', async () => {
     const content = await createS3Driver(options, fakeFetch()).download(
-      'uploads/a.png',
-      'image/png',
+      'uploads/a.pdf',
+      'application/pdf',
+      "attachment; filename*=UTF-8''report.pdf",
     );
     const url = new URL('url' in content ? content.url : '');
     expect(url.searchParams.get('X-Amz-Expires')).toBe('300');
     expect(url.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/);
     expect(url.searchParams.get('X-Amz-Credential')).toContain('AKIDEXAMPLE');
+    // Keeps the original name and forces a download, like the streaming route.
+    expect(url.searchParams.get('response-content-disposition')).toContain('report.pdf');
+    expect(url.searchParams.get('response-content-type')).toBe('application/pdf');
   });
 });
 

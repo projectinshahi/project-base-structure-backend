@@ -37,12 +37,19 @@ export function humanizeDuration(ms: number): string {
 export const frontendLink = (path: string, token?: string) =>
   `${config.mail.brand.frontendUrl}${path}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
 
+/**
+ * Names are typed by whoever signs up, and mail goes to an address nobody confirmed yet: a "name"
+ * that looks like a link or address is left out, so our emails can't carry someone's phishing link.
+ */
+export const greeting = (name: string) =>
+  /[/\\@:]|\.[a-z]{2,}/i.test(name) ? 'Hi,' : `Hi ${name},`;
+
 /** Shared layout: every email looks the same and carries the same footer. */
 export function renderEmail(to: Recipient, content: Content): MailMessage {
   const { appName, color, logoUrl, supportEmail } = config.mail.brand;
   const footer = supportEmail ? `Questions? Contact ${supportEmail}.` : undefined;
   const text = [
-    `Hi ${to.name},`,
+    greeting(to.name),
     '',
     ...content.lines.flatMap((l) => [l, '']),
     ...(content.action ? [`${content.action.label}: ${content.action.url}`, ''] : []),
@@ -59,7 +66,7 @@ export function renderEmail(to: Recipient, content: Content): MailMessage {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px">
 <table role="presentation" width="100%" style="max-width:560px;background:#ffffff;border-radius:8px;border-top:4px solid ${color}" cellpadding="0" cellspacing="0"><tr><td style="padding:32px">
 ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(appName)}" height="32" style="margin-bottom:24px">` : `<p style="font-size:18px;font-weight:700;margin:0 0 24px">${escapeHtml(appName)}</p>`}
-<p>Hi ${escapeHtml(to.name)},</p>
+<p>${escapeHtml(greeting(to.name))}</p>
 ${content.lines.map((l) => `<p style="line-height:1.5">${escapeHtml(l)}</p>`).join('\n')}
 ${button}
 <p style="color:#6b7280">— ${escapeHtml(appName)}</p>

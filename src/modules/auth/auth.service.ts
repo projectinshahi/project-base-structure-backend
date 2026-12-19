@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises';
 import { config } from '../../config/index.js';
 import { AppError } from '../../core/http/app-error.js';
 import { hashPassword, verifyPassword } from '../../core/security/password.js';
@@ -70,12 +71,24 @@ export async function sendVerification(user: { id: string; email: string; name: 
   deliver(emails.verificationEmail(user, token));
 }
 
+/**
+ * Known and unknown addresses need different amounts of work. Answering after a fixed minimum time
+ * keeps that difference out of the response, so it can't be used to find out who has an account.
+ * ponytail: hides the difference only while the work takes less than the minimum (see SECURITY.md).
+ */
+const MIN_RESPONSE_MS = config.isTest ? 0 : 750;
+async function withUniformTime(work: Promise<void>): Promise<void> {
+  await Promise.all([work, setTimeout(MIN_RESPONSE_MS)]);
+}
+
 // ───────────────────────────── registration ─────────────────────────────
 
 export async function register(input: RegisterInput, ctx: RequestContext): Promise<void> {
   if (!config.auth.registrationEnabled) throw AppError.forbidden('Registration is disabled');
+  await withUniformTime(createAccount(input, ctx));
+}
 
-  // Hash first in every case so "new" and "already registered" take comparable time.
+async function createAccount(input: RegisterInput, ctx: RequestContext): Promise<void> {
   const passwordHash = await hashPassword(input.password);
   const existing = await repo.findUserByEmail(input.email);
   if (existing) {
@@ -166,7 +179,11 @@ export async function logoutAll(auth: AuthContext, ctx: RequestContext): Promise
 
 // ───────────────────────────── passwords ─────────────────────────────
 
-export async function forgotPassword(email: string, ctx: RequestContext): Promise<void> {
+export function forgotPassword(email: string, ctx: RequestContext): Promise<void> {
+  return withUniformTime(startPasswordReset(email, ctx));
+}
+
+async function startPasswordReset(email: string, ctx: RequestContext): Promise<void> {
   const user = await repo.findUserByEmail(email);
   if (user?.status !== 'ACTIVE') return; // same response; nothing to send
 
@@ -243,9 +260,12 @@ export async function verifyEmail(token: string, ctx: RequestContext): Promise<v
 
 export async function resendVerification(email: string): Promise<void> {
   assertVerificationEnabled();
-  const user = await repo.findUserByEmail(email);
-  if (user?.status !== 'ACTIVE' || user.emailVerifiedAt) return; // same response
-  await sendVerification(user);
+  const sendIfNeeded = async () => {
+    const user = await repo.findUserByEmail(email);
+    if (user?.status !== 'ACTIVE' || user.emailVerifiedAt) return; // same response
+    await sendVerification(user);
+  };
+  await withUniformTime(sendIfNeeded());
 }
 
 export function currentUser(auth: AuthContext) {

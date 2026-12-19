@@ -12,6 +12,8 @@ export default defineConfig({
       provider: 'v8',
       include: ['src/**/*.ts'],
       exclude: ['src/generated/**', 'src/**/*.test.ts', 'src/server.ts', 'src/seed.ts'],
+      // A floor, not a goal. Repositories only run in integration tests, which this excludes.
+      thresholds: { statements: 75, branches: 75, functions: 65, lines: 75 },
     },
     projects: [
       {

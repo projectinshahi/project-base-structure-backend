@@ -1,3 +1,4 @@
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -225,6 +226,26 @@ describe('refresh / logout (cookie endpoints, CSRF-protected)', () => {
       const res = await req.send({});
       expect(res.status).toBe(204);
     }
+  });
+
+  it('a database outage during refresh keeps the cookie; a rejected session clears it', async () => {
+    const refresh = () =>
+      request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', ORIGIN)
+        .set('Cookie', 'refresh_token=abc')
+        .send({});
+    vi.mocked(repo.findRefreshTokenByHash).mockRejectedValueOnce(
+      new PrismaClientKnownRequestError('x', { code: 'P1001', clientVersion: '7' }),
+    );
+    const outage = await refresh();
+    expect(outage.status).toBe(503);
+    expect(outage.headers['set-cookie']).toBeUndefined();
+
+    vi.mocked(repo.findRefreshTokenByHash).mockResolvedValueOnce(null);
+    const rejected = await refresh();
+    expect(rejected.status).toBe(401);
+    expect(String(rejected.headers['set-cookie'])).toContain('refresh_token=;');
   });
 
   it('falls back to an allowlisted Referer when Origin is absent; rejects foreign/invalid ones', async () => {

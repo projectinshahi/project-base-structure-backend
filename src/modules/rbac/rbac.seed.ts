@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../../generated/prisma/client.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import type { Logger } from '../../infrastructure/logger/logger.js';
 import type { PermissionDefinition, SystemRoleName } from '../module.types.js';
 
@@ -37,7 +37,7 @@ export async function syncRbac(
   logger: Logger,
 ): Promise<void> {
   const keys = permissions.map((p) => p.key);
-  await db.$transaction(async (tx) => {
+  const sync = async (tx: Prisma.TransactionClient) => {
     for (const p of permissions) {
       await tx.permission.upsert({
         where: { key: p.key },
@@ -64,5 +64,7 @@ export async function syncRbac(
       });
     }
     logger.info({ permissions: keys.length, pruned: pruned.count }, 'RBAC synchronized');
-  });
+  };
+  // One statement per permission: a distant or just-woken database needs more than Prisma's 5 s.
+  await db.$transaction(sync, { maxWait: 30_000, timeout: 120_000 });
 }

@@ -13,6 +13,7 @@ import { parseEnv } from 'node:util';
 import {
   assertDestructiveGuard,
   assertDisposableDatabase,
+  sameDatabase,
   writeTestMarker,
 } from '../src/infrastructure/database/safety.js';
 
@@ -27,7 +28,7 @@ export function resolveTestEnv(): Record<string, string | undefined> {
   if (!env.DATABASE_URL) {
     throw new Error(
       'No test database configured. Copy .env.test.example to .env.test and set DATABASE_URL ' +
-        '(a SEPARATE database, e.g. a dedicated Neon branch). See docs/DATABASE.md → Testing.',
+        '(a SEPARATE database, e.g. a dedicated Neon branch). See TESTING.md → Integration tests.',
     );
   }
   return env;
@@ -42,7 +43,11 @@ export async function resetTestDatabase(): Promise<void> {
   assertDestructiveGuard({ targetUrl: env.DATABASE_URL, env, protectedUrls });
   if (env.DIRECT_URL) assertDestructiveGuard({ targetUrl: env.DIRECT_URL, env, protectedUrls });
 
-  const target = env.DIRECT_URL ?? env.DATABASE_URL;
+  if (env.DATABASE_URL && env.DIRECT_URL && !sameDatabase(env.DATABASE_URL, env.DIRECT_URL)) {
+    throw new Error('.env.test: DATABASE_URL and DIRECT_URL must point at the same test database.');
+  }
+
+  const target = env.DIRECT_URL || env.DATABASE_URL;
   if (!target) throw new Error('unreachable: DATABASE_URL checked above');
   await assertDisposableDatabase(target); // layer 5 (live)
 
@@ -54,7 +59,11 @@ export async function resetTestDatabase(): Promise<void> {
 }
 
 function run(args: string[], env: Record<string, string | undefined>) {
-  const result = spawnSync('npx', args, { stdio: 'inherit', env: env });
+  const result = spawnSync('npx', args, {
+    stdio: 'inherit',
+    env,
+    shell: process.platform === 'win32', // npx is a .cmd file there
+  });
   if (result.status !== 0)
     throw new Error(`"npx ${args.join(' ')}" failed (exit ${result.status})`);
 }

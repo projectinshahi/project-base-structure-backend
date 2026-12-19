@@ -4,7 +4,7 @@ import { DURATION_PATTERN, parseDuration } from '../core/utils/duration.js';
 /**
  * The single place where process.env is read and validated.
  * App code must import `config` from `src/config/index.ts`, never process.env directly.
- * Every variable is documented in docs/ENVIRONMENT.md and .env.example.
+ * Every variable is documented in ENV_SETUP.md and .env.example.
  */
 
 const PLACEHOLDER_PATTERN =
@@ -93,18 +93,22 @@ export const envSchema = z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
     /** Public URL of the frontend; used in email links and as the default CORS origin. */
-    FRONTEND_URL: z.url(),
+    FRONTEND_URL: z.url({ protocol: /^https?$/, error: 'must be an http(s) URL' }),
 
     /** Runtime connection (pooled on Neon). */
     DATABASE_URL: postgresUrl,
     /** CLI/migration connection (direct on Neon). Optional: falls back to DATABASE_URL. */
-    DIRECT_URL: postgresUrl.optional(),
+    DIRECT_URL: optionalString.pipe(postgresUrl.optional()),
     DATABASE_POOL_MAX: int(10, 1, 100),
 
     // ── HTTP / security ──
     /** Allowed browser origins. Defaults to the FRONTEND_URL origin. */
     CORS_ORIGINS: originList,
-    /** Number of reverse proxies in front of the app (Render/Vercel rewrites: 1). */
+    /**
+     * Number of reverse proxies in front of the app; decides which address is "the client" for
+     * rate limits and audit logs. Too low = all users share one limit; too high = spoofable.
+     * See DEPLOYMENT.md → "TRUST_PROXY".
+     */
     TRUST_PROXY: int(0, 0, 10),
     RATE_LIMIT_WINDOW: duration('15m'),
     /** Requests per window per client IP, across the whole API. */
@@ -140,7 +144,15 @@ export const envSchema = z
     /** off: no verification emails · optional: verify, but login allowed · required: login blocked until verified. */
     AUTH_EMAIL_VERIFICATION: z.enum(['off', 'optional', 'required']).default('optional'),
     /** Role given to self-registered users (must exist; the seed creates "user"). */
-    AUTH_DEFAULT_ROLE: z.string().trim().min(1).default('user'),
+    AUTH_DEFAULT_ROLE: z
+      .string()
+      .trim()
+      .min(1)
+      .refine(
+        (v) => v !== 'admin',
+        'must not be admin: everyone who signs up would get full access',
+      )
+      .default('user'),
     /** Lifetime of "set your password" links sent to users created by an administrator. */
     USER_INVITE_TOKEN_TTL: duration('72h'),
     /** Expired/used auth tokens are deleted this long after they stopped being valid. */

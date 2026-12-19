@@ -213,7 +213,12 @@ async function getModifiable(id: string, actor: Actor) {
 
 export async function openFile(id: string, actor: Actor | undefined) {
   const file = await getFile(id, actor);
-  return { file, content: await (await driverFor(file)).download(file.key, file.mimeType) };
+  // For drivers that redirect: the same inline/attachment rule the streaming route applies.
+  const disposition = file.mimeType.startsWith('image/')
+    ? 'inline'
+    : `attachment; filename*=UTF-8''${encodeURIComponent(file.originalName).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+  const driver = await driverFor(file);
+  return { file, content: await driver.download(file.key, file.mimeType, disposition) };
 }
 
 export interface ListFilesQuery {

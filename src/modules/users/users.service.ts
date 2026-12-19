@@ -137,6 +137,9 @@ export async function createUser(input: CreateUserInput, actor: Actor, ctx: Requ
 
   if (input.password) {
     deliver(emails.welcomeEmail(user));
+    if (!input.emailVerified && config.auth.emailVerification !== 'off') {
+      await sendVerification(user);
+    }
   } else {
     const token = generateOpaqueToken();
     await issueVerificationToken({

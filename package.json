@@ -83,7 +83,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:status": "prisma migrate status",
     "db:seed": "prisma db seed",
-    "db:seed:prod": "node dist/seed.js",
+    "db:seed:prod": "node --env-file-if-exists=.env dist/seed.js",
     "db:studio": "prisma studio",
     "db:test:reset": "node --import tsx scripts/db-test-reset.ts",
     "postinstall": "prisma generate",

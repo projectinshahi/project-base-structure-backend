@@ -61,11 +61,14 @@ describe('log redaction', () => {
     const app = express();
     app.use(pinoHttp({ logger, serializers: httpLogSerializers }));
     app.get('/verify', (_req, res) => {
-      res.cookie('refresh_token', 'set-cookie-value-1').json({ ok: true });
+      res
+        .cookie('refresh_token', 'set-cookie-value-1')
+        .redirect('https://bucket.example/x?X-Amz-Signature=signed-url-333');
     });
     await request(app)
       .get('/verify?token=link-token-999')
       .set('Authorization', 'Bearer header-token-555')
+      .set('Referer', 'https://app.example/reset-password?token=referer-token-444')
       .set('Cookie', 'refresh_token=cookie-value-777');
     const out = output();
     expect(out).toContain('/verify?token=');
@@ -74,6 +77,8 @@ describe('log redaction', () => {
       'header-token-555',
       'cookie-value-777',
       'set-cookie-value-1',
+      'referer-token-444',
+      'signed-url-333',
     ]) {
       expect(out).not.toContain(secret);
     }

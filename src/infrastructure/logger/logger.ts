@@ -13,6 +13,8 @@ export const REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
   'res.headers["set-cookie"]',
+  'req.headers.referer', // may be a page URL carrying a token
+  'res.headers.location', // signed storage URLs
   '*.password',
   '*.currentPassword',
   '*.newPassword',

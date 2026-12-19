@@ -1,4 +1,4 @@
-import type { VerificationTokenType } from '../../generated/prisma/client.js';
+import type { Prisma, VerificationTokenType } from '../../generated/prisma/client.js';
 import { type DbClient, prisma } from '../../infrastructure/database/prisma.js';
 import { withTransaction } from '../../infrastructure/database/transaction.js';
 import type { AuthContext } from './auth.types.js';
@@ -42,7 +42,7 @@ export async function createUserWithRole(
 }
 
 /**
- * Loads everything `authenticate` needs in ONE round trip: the user, role names, effective
+ * Loads everything `authenticate` needs in one call (Prisma sends a few indexed lookups): the user, role names, effective
  * permissions and whether the session (refresh-token family) is still active. Because this runs
  * on every request, deactivation, role/permission changes and session revocation take effect
  * immediately — no stale claims live in the access token.
@@ -151,12 +151,21 @@ export function findRefreshTokenSuccessor(id: string) {
 }
 
 /**
+ * Locks the user row until the transaction ends. Rotation and "revoke every session" both take it,
+ * so a token created by a rotation in progress can never escape a concurrent revocation.
+ */
+function lockUser(userId: string, tx: DbClient) {
+  return tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+}
+
+/**
  * Atomically replaces token `oldId` with `next`. Returns false when another request already
  * rotated/revoked `oldId` (the conditional update matched nothing) — the caller then treats it
  * as a concurrent refresh, never as two successful rotations.
  */
 export function rotateRefreshToken(oldId: string, next: NewRefreshToken, now: Date) {
   return withTransaction(async (tx) => {
+    await lockUser(next.userId, tx);
     const claimed = await tx.refreshToken.updateMany({
       where: { id: oldId, revokedAt: null },
       data: { revokedAt: now, revokedReason: 'rotated', replacedById: next.id },
@@ -174,16 +183,21 @@ export function revokeFamily(familyId: string, reason: string, now: Date, db: Db
   });
 }
 
+/** Pass `tx` to make it part of a larger transaction; otherwise it runs in its own. */
 export function revokeAllUserSessions(
   userId: string,
   reason: string,
   now: Date,
-  db: DbClient = prisma,
+  tx?: Prisma.TransactionClient,
 ) {
-  return db.refreshToken.updateMany({
-    where: { userId, revokedAt: null },
-    data: { revokedAt: now, revokedReason: reason },
-  });
+  const revoke = async (db: Prisma.TransactionClient) => {
+    await lockUser(userId, db);
+    return db.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: now, revokedReason: reason },
+    });
+  };
+  return tx ? revoke(tx) : withTransaction(revoke);
 }
 
 // ─────────────────────────── single-use tokens ───────────────────────────

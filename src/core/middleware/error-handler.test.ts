@@ -20,10 +20,21 @@ describe('toAppError', () => {
     expect(e.details?.[0]?.field).toBe('name');
   });
 
-  it('maps Prisma unique violation to 409 CONFLICT naming fields, not values', () => {
-    const e = toAppError(prismaError('P2002', { target: ['slug'] }));
+  it('maps a unique violation to 409 naming the field, not the value', () => {
+    // The shape @prisma/adapter-pg 7 really produces (adapter-pg convertDriverError, 23505).
+    const violation = (table: string, constraint: object) =>
+      prismaError('P2002', {
+        table,
+        driverAdapterError: { cause: { kind: 'UniqueConstraintViolation', constraint, table } },
+      });
+    const e = toAppError(violation('users', { index: 'users_email_key' }));
     expect(e).toMatchObject({ status: 409, code: 'CONFLICT' });
-    expect(e.details).toEqual([{ field: 'slug', message: 'must be unique' }]);
+    expect(e.details).toEqual([{ field: 'email', message: 'must be unique' }]);
+    expect(
+      toAppError(violation('users', { index: 'users_avatar_file_id_key' })).details?.[0]?.field,
+    ).toBe('avatarFileId');
+    expect(toAppError(violation('roles', { fields: ['name'] })).details?.[0]?.field).toBe('name');
+    expect(toAppError(prismaError('P2002')).details).toEqual([]);
   });
 
   it('maps Prisma record-not-found to 404 and FK violation to 409', () => {
@@ -49,11 +60,21 @@ describe('toAppError', () => {
   });
 
   it('maps body-parser errors', () => {
-    expect(toAppError({ type: 'entity.parse.failed' }).status).toBe(400);
-    expect(toAppError({ type: 'entity.too.large' })).toMatchObject({
-      status: 413,
-      code: 'PAYLOAD_TOO_LARGE',
-    });
+    const httpError = (status: number, type?: string) =>
+      toAppError(Object.assign(new Error('raw detail'), { status, type }));
+    expect(httpError(400, 'entity.parse.failed').message).toBe('Malformed JSON body');
+    expect(httpError(413, 'entity.too.large').code).toBe('PAYLOAD_TOO_LARGE');
+    expect(httpError(415, 'charset.unsupported').code).toBe('UNSUPPORTED_MEDIA_TYPE');
+    // e.g. GET /users/%E0%A4%A
+    expect(httpError(400)).toMatchObject({ status: 400, message: 'Malformed request' });
+    expect(httpError(500).status).toBe(500);
+  });
+
+  it('maps an unreachable or overloaded database to 503', () => {
+    for (const code of ['P1001', 'P1008', 'P1017', 'P2024', 'P2028', 'ECONNREFUSED']) {
+      expect(toAppError(prismaError(code)).status).toBe(503);
+    }
+    expect(toAppError(Object.assign(new Error('x'), { code: 'ECONNRESET' })).status).toBe(503);
   });
 
   it('hides unknown errors behind a generic 500', () => {

@@ -58,9 +58,11 @@ export function createS3Driver(options: S3Options, fetchImpl: typeof fetch = fet
         headers: { 'content-type': contentType, 'content-length': source.size.toString() },
       }),
     delete: (key) => send('DELETE', key),
-    async download(key) {
+    async download(key, contentType, disposition) {
       const url = new URL(objectUrl(key));
       url.searchParams.set('X-Amz-Expires', options.signedUrlTtlSeconds.toString());
+      url.searchParams.set('response-content-type', contentType);
+      if (disposition) url.searchParams.set('response-content-disposition', disposition);
       const signed = await client.sign(url.toString(), { method: 'GET', aws: { signQuery: true } });
       return { url: signed.url };
     },

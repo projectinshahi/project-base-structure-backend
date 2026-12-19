@@ -43,7 +43,21 @@ export async function ensureInitialAdmin(db: PrismaClient, env: SeedEnv, logger:
   const email = env.SEED_ADMIN_EMAIL.trim().toLowerCase();
   const adminRole = await db.role.findUniqueOrThrow({ where: { name: 'admin' } });
 
-  const existing = await db.user.findUnique({ where: { email }, select: { id: true } });
+  const existing = await db.user.findUnique({
+    where: { email },
+    select: {
+      id: true,
+      emailVerifiedAt: true,
+      roles: { where: { roleId: adminRole.id }, select: { roleId: true } },
+    },
+  });
+  // Sign-up is open to anyone: an unverified account may not belong to the address's owner.
+  if (existing && !existing.emailVerifiedAt && !existing.roles.length) {
+    throw new Error(
+      'An account with SEED_ADMIN_EMAIL already exists but its email is not verified, so it was not ' +
+        'made an administrator. Verify or delete that account, or use another SEED_ADMIN_EMAIL.',
+    );
+  }
   const user =
     existing ??
     (await db.user.create({

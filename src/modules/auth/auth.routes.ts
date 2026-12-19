@@ -117,7 +117,8 @@ route(authRouter, {
     try {
       sendAuthResult(res, await auth.refresh(token, context(req)));
     } catch (err) {
-      clearRefreshCookie(res);
+      // Only when the session is really over. An outage (503) must not sign anyone out.
+      if (err instanceof AppError && [401, 403].includes(err.status)) clearRefreshCookie(res);
       throw err;
     }
   },
