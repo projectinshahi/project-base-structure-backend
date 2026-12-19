@@ -126,7 +126,6 @@ users ─┬─< user_roles >─── roles ───< role_permissions >──
 
 - Commit every migration.
 - Never edit a migration that has already been applied anywhere. Create a new one.
-  - **Exception, recorded here:** in Phase 3, `20261216000000_init` was regenerated offline (`prisma migrate diff --from-empty --to-schema`) to add `refresh_tokens.session_expires_at`. It had never been applied to any database. From the first Neon deployment on, this rule has no exceptions.
 - Destructive changes (dropping columns or tables) go in their own reviewed migration.
 - `prisma.config.ts` **refuses** `migrate dev`, `migrate reset` and `db push` when `NODE_ENV=production`.
 
@@ -139,7 +138,7 @@ npx prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script \
 
 It creates 11 tables, 2 enums, 26 indexes and 12 foreign keys.
 
-**`20261217000000_files_lifecycle`** (Phase 4) adds `files.is_public`, `attached_at`, `deleted_at`, `updated_at` and two indexes. It was also generated offline, as a diff from the previous schema:
+**`20261217000000_files_lifecycle`** adds `files.is_public`, `attached_at`, `deleted_at`, `updated_at` and two indexes. It was also generated offline, as a diff from the previous schema:
 
 ```bash
 npx prisma migrate diff --from-schema <previous schema.prisma> --to-schema prisma/schema.prisma --script
@@ -222,7 +221,7 @@ Prisma CLI child processes receive the test URLs explicitly, so they can't inher
 
 ## Removing the sample module's table
 
-When you remove the Category module (see the new-project guide), also:
+The complete procedure, including the code, is in [NEW_PROJECT_SETUP.md](../NEW_PROJECT_SETUP.md#remove-the-sample-module). For the database:
 
 1. Delete the `Category` model and the two `categoriesCreated` / `categoriesUpdated` relation fields on `User` in `schema.prisma`.
 2. Create the drop migration:

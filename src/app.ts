@@ -17,7 +17,7 @@ import { buildApiDocument } from './openapi.js';
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  // Number of reverse proxies in front (Render: 1) so req.ip is the real client for rate limits.
+  // Number of reverse proxies in front, so req.ip is the real client (DEPLOYMENT.md → "TRUST_PROXY").
   app.set('trust proxy', config.http.trustProxy);
 
   app.use(requestId);

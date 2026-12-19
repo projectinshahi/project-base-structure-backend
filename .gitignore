@@ -29,3 +29,10 @@ npm-debug.log*
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# private configuration notes (local template, never committed)
+PRIVATE_ENV.md
+
+# personal Claude Code settings
+.claude/settings.local.json
+CLAUDE.local.md

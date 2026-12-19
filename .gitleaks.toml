@@ -1,0 +1,10 @@
+# Secret scanning (CI job "secrets"). Default rules, plus exceptions for invented test values.
+# Add an exception only after checking that the value was never a real credential.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Invented password in the seed's unit test"
+condition = "AND"
+paths = ['''^src/modules/users/users\.seed\.test\.ts$''']
+regexes = ['''Very-Long-Pass-123''']

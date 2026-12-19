@@ -9,7 +9,7 @@ The authoritative, machine-readable contract is **`openapi/openapi.json`** (Open
 | `npm run openapi:export`     | Writes `openapi/openapi.json` **without a database or a running server**               |
 | `npm run openapi:check`      | Exits 1 when the committed file is out of date (for CI). A unit test checks the same.  |
 
-Frontend types (Phase 6): `npx openapi-typescript ../company-backend-starter/openapi/openapi.json -o src/api/schema.d.ts`. Named schemas (`User`, `CurrentUser`, `AuthToken`, `File`, `Notification`, `AuditLog`, `Role`, `Permission`, `ErrorResponse`, `PaginationMeta`) become named types.
+Frontend types: run `npm run openapi:sync -- <path or URL>` in the frontend repository. Named schemas (`User`, `CurrentUser`, `AuthToken`, `File`, `Notification`, `AuditLog`, `Role`, `Permission`, `Category`, `ErrorResponse`, `PaginationMeta`) become named types.
 
 ## Conventions
 
@@ -26,7 +26,7 @@ Frontend types (Phase 6): `npx openapi-typescript ../company-backend-starter/ope
 | 401    | `UNAUTHENTICATED` / `TOKEN_EXPIRED` | missing, invalid or expired token; session revoked                |
 | 403    | `FORBIDDEN`                         | missing permission or a protection rule (self-change, escalation) |
 | 404    | `NOT_FOUND`                         | missing — or not visible to you                                   |
-| 409    | `CONFLICT`                          | duplicate email; last active administrator                        |
+| 409    | `CONFLICT`                          | duplicate email, role name or slug; last active administrator     |
 | 413    | `PAYLOAD_TOO_LARGE`                 | file or body too large                                            |
 | 415    | `UNSUPPORTED_MEDIA_TYPE`            | file type not allowed (by content); not multipart / not JSON      |
 | 429    | `RATE_LIMITED`                      | rate limit exceeded                                               |
@@ -140,11 +140,21 @@ Permission changes take effect on the holders' next request: permissions are loa
 | ------ | ---- | ------------ | ----------------------------------------------------------------------------------- |
 | GET    | `/`  | `audit:read` | `actorId`, `action` (exact or `prefix.`), `entityType`, `entityId`, `q`, date range |
 
+### Categories (`/api/v1/categories`) — ★ sample module
+
+| Method | Path   | Permission          | Purpose                                                                                               |
+| ------ | ------ | ------------------- | ----------------------------------------------------------------------------------------------------- |
+| GET    | `/`    | `categories:read`   | list; `q` (name, slug, description), `isActive`, date range; sort by `name`, `createdAt`, `updatedAt` |
+| POST   | `/`    | `categories:create` | create; the slug is derived from the name unless given; duplicate → `409` with the field              |
+| GET    | `/:id` | `categories:read`   | details                                                                                               |
+| PATCH  | `/:id` | `categories:update` | change the fields sent; renaming keeps the slug                                                       |
+| DELETE | `/:id` | `categories:delete` | delete                                                                                                |
+
 ## Default permissions
 
-| Permission                                         | `admin` | `user` |
-| -------------------------------------------------- | ------- | ------ |
-| `users:*`, `roles:*`, `files:manage`, `audit:read` | ✓       |        |
-| `files:upload`, `categories:read`                  | ✓       | ✓      |
+| Permission                                                                            | `admin` | `user` |
+| ------------------------------------------------------------------------------------- | ------- | ------ |
+| `users:*`, `roles:*`, `files:manage`, `audit:read`, `categories:create/update/delete` | ✓       |        |
+| `files:upload`, `categories:read`                                                     | ✓       | ✓      |
 
-`admin` always receives every permission. Defaults are applied by `npm run db:seed` (re-run it after adding modules or permissions, e.g. the `roles:create/update/delete` keys added after Phase 4).
+`admin` always receives every permission. Defaults are applied by `npm run db:seed` (re-run it after adding modules or permissions).

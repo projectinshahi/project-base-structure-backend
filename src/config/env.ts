@@ -326,9 +326,7 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
       ...renamed.map((key) => `  - ${key}: renamed to ${RENAMED[key] ?? ''}`),
     ].join('\n');
     // Never echo values: they may be secrets.
-    throw new Error(
-      `Invalid environment configuration:\n${problems}\nSee .env.example and docs/ENVIRONMENT.md.`,
-    );
+    throw new Error(`Invalid environment configuration:\n${problems}\nSee ENV_SETUP.md.`);
   }
   return result.data;
 }

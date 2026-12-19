@@ -1,6 +1,6 @@
 # Reusable services
 
-Every service is configured through environment variables ([ENVIRONMENT.md](ENVIRONMENT.md)) and needs **no external credentials while disabled**. Defaults run on a laptop without accounts: mail `log`, storage `local`, jobs `inline`.
+Every service is configured through environment variables ([ENV_SETUP.md](../ENV_SETUP.md)) and needs **no external credentials while disabled**. Defaults run on a laptop without accounts: mail `log`, storage `local`, jobs `inline`.
 
 ## Contents
 
@@ -205,11 +205,11 @@ await recordAudit(
 ); // pass a transaction client to make the record atomic with the change
 ```
 
-- Failures are logged and swallowed, so auditing never breaks the operation.
+- Outside a transaction, failures are logged and swallowed, so auditing never breaks the operation. Inside one (`tx` passed), a failure rolls the whole change back: the change and its record exist together or not at all.
 - `metadata` is sanitized at any depth: keys matching password, token, secret, authorization, cookie, api key, signature or credential become `[REDACTED]`.
 - Read access: `GET /api/v1/audit-logs` with `audit:read` (admin by default). Filters: `actorId`, `action` (exact, or a prefix ending in `.` such as `user.`), `entityType`, `entityId`, `q`, date range.
 
-Recorded today: `auth.*` (Phase 3), `user.created`, `user.updated`, `user.activated`, `user.deactivated`, `user.roles_changed` (from/to role names), `user.password_reset_sent`, `user.profile_updated`, `role.created`, `role.updated`, `role.permissions_changed`, `role.deleted`, `user.avatar_updated`, `user.avatar_removed`, `file.uploaded`, `file.replaced`, `file.deleted`. The Category module adds its CRUD events in Phase 7.
+Recorded today: `auth.*`, `user.created`, `user.updated`, `user.activated`, `user.deactivated`, `user.roles_changed` (from/to role names), `user.password_reset_sent`, `user.profile_updated`, `role.created`, `role.updated`, `role.permissions_changed`, `role.deleted`, `user.avatar_updated`, `user.avatar_removed`, `file.uploaded`, `file.replaced`, `file.deleted`, and from the sample module `category.created`, `category.updated`, `category.deleted`.
 
 ## Background jobs
 

@@ -1,0 +1,30 @@
+# Render blueprint. See DEPLOYMENT.md. Nothing is deployed until you create a Blueprint from it.
+services:
+  - type: web
+    name: company-api
+    runtime: node
+    plan: starter # pre-deploy commands need a paid plan
+    region: frankfurt # choose the region of your Neon project
+    branch: main
+    autoDeployTrigger: checksPass
+    # NODE_ENV=production makes npm skip devDependencies; the build and Prisma's CLI need them.
+    buildCommand: npm ci --include=dev && npm run build
+    preDeployCommand: npm run db:migrate:deploy && npm run db:seed:prod
+    startCommand: node dist/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: '2' # browser → Vercel → Render; use 1 when browsers call the API directly
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      # Entered in the dashboard, never stored in Git:
+      - key: APP_NAME
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
